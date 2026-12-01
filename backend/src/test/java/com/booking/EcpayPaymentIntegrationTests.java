@@ -72,7 +72,11 @@ class EcpayPaymentIntegrationTests extends BookingApiTestSupport {
         assertThat(fields).containsEntry("ChoosePayment", "Credit").containsEntry("EncryptType", "1").containsEntry("PaymentType", "aio")
                 .containsEntry("ReturnURL", "https://example.test/api/v1/payments/ecpay/notify");
         assertThat(fields.get("MerchantTradeDate")).matches("\\d{4}/\\d{2}/\\d{2} \\d{2}:\\d{2}:\\d{2}");
-        assertThat(tradeNo(order)).as("每次重新付款都要產生新的 MerchantTradeNo").isNotEqualTo(fields.get("MerchantTradeNo"));
+        String orderNumber = orderCol("order_number", order);
+        assertThat(orderNumber).matches("B\\d{6}[0-9A-F]{11}");
+        assertThat(fields.get("ItemName")).as("綠界通知信要能看到我們的訂單編號").contains("訂單編號 " + orderNumber).doesNotContain("#");
+        assertThat(fields.get("MerchantTradeNo")).as("綠界編號 = 訂單編號 + 付款次數").isEqualTo(orderNumber + "01");
+        assertThat(tradeNo(order)).as("每次重新付款都要產生新的 MerchantTradeNo").isEqualTo(orderNumber + "02");
     }
 
     @Test void onlyOwnerMemberCanStartCheckout() throws Exception {

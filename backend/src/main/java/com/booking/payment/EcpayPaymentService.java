@@ -57,7 +57,7 @@ public class EcpayPaymentService {
         if (order.expiresAt() == null || order.expiresAt().toInstant().isBefore(clock.instant().plusSeconds(minRemainingSeconds)))
             throw conflict("PAYMENT_WINDOW_TOO_SHORT", "保留時間即將到期，請重新選擇時段");
         var now = clock.instant().atZone(ZONE);
-        String tradeNo = "P" + TRADE_NO_TIME.format(now) + UUID.randomUUID().toString().replace("-", "").substring(0, 7).toUpperCase(Locale.ROOT);
+        String tradeNo = tradeNo(order.orderNumber(), payments.nextAttempt(orderId), now);
         payments.insert(UUID.randomUUID(), orderId, tradeNo, order.totalAmount());
 
         var fields = new LinkedHashMap<String, String>();
@@ -67,7 +67,9 @@ public class EcpayPaymentService {
         fields.put("PaymentType", "aio");
         fields.put("TotalAmount", Long.toString(order.totalAmount()));
         fields.put("TradeDesc", "羽球場地預約");
-        fields.put("ItemName", "羽球場地 " + order.items().size() + " 小時");
+        // 帶上我們的訂單編號，綠界付款通知信的「訂購明細」才看得到，民眾與櫃台可直接對照訂單。
+        // 注意不可使用 #，綠界會把 # 當成多個商品的分隔符號。
+        fields.put("ItemName", "羽球場地 " + order.items().size() + " 小時（訂單編號 " + order.orderNumber() + "）");
         fields.put("ReturnURL", returnUrl);
         if (!orderResultUrl.isBlank()) fields.put("OrderResultURL", orderResultUrl);
         fields.put("ClientBackURL", clientBackUrl);
@@ -75,6 +77,19 @@ public class EcpayPaymentService {
         fields.put("EncryptType", "1");
         fields.put("CheckMacValue", CheckMacValue.of(fields, hashKey, hashIv));
         return new Checkout(checkoutUrl, tradeNo, fields);
+    }
+
+    /**
+     * 綠界不接受重複的 MerchantTradeNo，且上限 20 碼英數。
+     * 新格式：18 碼訂單編號 + 2 碼付款次數（01～99），例如 B2611217F56C24B8B401。
+     * 舊格式（25 碼）訂單放不下，沿用原本的 P + 時間 + 亂數。
+     */
+    static String tradeNo(String orderNumber, int attempt, java.time.ZonedDateTime now) {
+        if (orderNumber != null && orderNumber.length() == 18) {
+            if (attempt > 99) throw conflict("TOO_MANY_PAYMENT_ATTEMPTS", "此訂單付款嘗試次數過多，請重新預約");
+            return orderNumber + String.format("%02d", attempt);
+        }
+        return "P" + TRADE_NO_TIME.format(now) + UUID.randomUUID().toString().replace("-", "").substring(0, 7).toUpperCase(Locale.ROOT);
     }
 
     /**

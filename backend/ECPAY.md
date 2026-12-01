@@ -61,15 +61,15 @@
 ```json
 {
   "action": "https://payment-stage.ecpay.com.tw/Cashier/AioCheckOut/V5",
-  "merchantTradeNo": "P261118233746BC9E3FF",
+  "merchantTradeNo": "B261118BC9E3FF0A1B01",
   "fields": {
     "MerchantID": "3002607",
-    "MerchantTradeNo": "P261118233746BC9E3FF",
+    "MerchantTradeNo": "B261118BC9E3FF0A1B01",
     "MerchantTradeDate": "2026/11/18 23:37:46",
     "PaymentType": "aio",
     "TotalAmount": "350",
     "TradeDesc": "羽球場地預約",
-    "ItemName": "羽球場地 1 小時",
+    "ItemName": "羽球場地 1 小時（訂單編號 B261118BC9E3FF0A1B）",
     "ReturnURL": "https://…/api/v1/payments/ecpay/notify",
     "OrderResultURL": "http://localhost:8080/api/v1/payments/ecpay/result",
     "ClientBackURL": "http://localhost:5173/my-bookings",
@@ -218,7 +218,7 @@ ECPAY_RETURN_URL=https://<你的網域>.ngrok-free.dev/api/v1/payments/ecpay/not
 
 | 欄位 | 說明 |
 | --- | --- |
-| `merchant_trade_no` | 送給綠界的交易編號，`P` + 19 碼英數，共 20 碼 |
+| `merchant_trade_no` | 送給綠界的交易編號：18 碼訂單編號 + 2 碼付款次數（`01`～`99`），共 20 碼，綠界信件上的「訂單編號」就是它。舊格式（25 碼）訂單沿用 `P` + 19 碼英數 |
 | `amount` | 發起時的訂單金額 |
 | `status` | 見下表 |
 | `gateway_trade_no` | 綠界交易編號，付款成功後也會寫入訂單的 `paid_reference` |
@@ -284,7 +284,7 @@ FROM booking_orders ORDER BY created_at DESC LIMIT 10;
 | 付款後瀏覽器「拒絕連線」`localhost:5173` | 前端沒啟動。入帳不受影響；在專案根目錄 `npm run dev` |
 | `PAYMENT_WINDOW_TOO_SHORT` | 保留剩不到 3 分鐘，重新保留時段與建立訂單 |
 | `HOLD_NOT_ACTIVE` | 保留已超過 10 分鐘，重做保留（換新的 Idempotency-Key） |
-| orderId 欄位 `Value must be a Guid` | 填的是 `orderNumber`（`B2026…`），要填 `id` |
+| orderId 欄位 `Value must be a Guid` | 填的是 `orderNumber`（`B26…`），要填 `id` |
 | Swagger 回 `401` | token 過期（15 分鐘），重新登入並 Authorize |
 | 訂單一直 `PENDING_PAYMENT` | 檢查 ngrok 是否開著、`.env` 的 `ECPAY_RETURN_URL` 是否正確、是否已 `docker compose up -d backend`；看 `docker compose logs --tail 50 backend` |
 | 資料庫工具 `getaddrinfo ENOTFOUND booking` | Host 要填 `localhost`，不是 `booking` |

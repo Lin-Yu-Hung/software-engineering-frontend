@@ -125,7 +125,9 @@ public class BookingService {
         if (key==null || !key.matches("[A-Za-z0-9._:-]{8,100}")) throw bad("INVALID_IDEMPOTENCY_KEY","Idempotency-Key 需為 8～100 個英數或 . _ : - 字元");
     }
     public OffsetDateTime now() { return OffsetDateTime.ofInstant(clock.instant(),ZoneOffset.UTC); }
-    public String number(UUID id) { return "B"+DateTimeFormatter.ofPattern("yyyyMMdd").format(clock.instant().atZone(ZONE))+id.toString().replace("-","").substring(0,16).toUpperCase(Locale.ROOT); }
+    // 訂單編號固定 18 碼：B + yyMMdd + UUID 前 11 碼。
+    // 綠界 MerchantTradeNo 上限 20 碼，付款時用「訂單編號 + 2 碼付款次數」，讓綠界信件上的編號能直接對到訂單。
+    public String number(UUID id) { return "B"+DateTimeFormatter.ofPattern("yyMMdd").format(clock.instant().atZone(ZONE))+id.toString().replace("-","").substring(0,11).toUpperCase(Locale.ROOT); }
     public static BusinessException missing(String code,String message) { return new BusinessException(HttpStatus.NOT_FOUND,code,message); }
     public static BusinessException bad(String code,String message) { return new BusinessException(HttpStatus.BAD_REQUEST,code,message); }
 }
