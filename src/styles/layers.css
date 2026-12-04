@@ -1,0 +1,12 @@
+/*
+ * CSS cascade layer 順序（必須最先載入）
+ *
+ * Vuetify 4 與 Tailwind v4 都使用 @layer。layer 的優先順序由「第一次宣告的順序」決定，
+ * 後宣告者優先。若不明確指定，Vuetify 先載入、Tailwind 後載入，
+ * Tailwind preflight（base layer）的 `button { background-color: transparent }`
+ * 就會蓋掉 Vuetify 的 bg-primary / bg-error 等主題色，導致實心按鈕沒有底色。
+ *
+ * 順序：Tailwind 的 theme / base（reset）→ Vuetify 全部 layer → Tailwind 的 components / utilities
+ * 如此 Vuetify 元件樣式會高於 Tailwind reset，而 Tailwind 工具類別仍可覆寫 Vuetify。
+ */
+@layer theme, base, vuetify-core, vuetify-components, vuetify-overrides, vuetify-utilities, vuetify-final, components, utilities;
