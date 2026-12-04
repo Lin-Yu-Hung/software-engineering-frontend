@@ -110,7 +110,7 @@ public class BookingService {
         if (order.status()==OrderStatus.EXPIRED) throw conflict("ORDER_EXPIRED","訂單已到期");
         if (order.status()!=OrderStatus.CONFIRMED && order.status()!=OrderStatus.PENDING_PAYMENT)
             throw conflict("ORDER_NOT_CANCELLABLE","此訂單狀態不可取消");
-        if (order.checkedInAt()!=null) throw conflict("ORDER_CHECKED_IN","請先由櫃台撤銷報到再取消訂單");
+        if (order.checkedInAt()!=null) throw conflict("ORDER_CHECKED_IN","請先由管理員撤銷報到再取消訂單");
         if (order.items().stream().anyMatch(item -> !item.startAt().toInstant().isAfter(at)))
             throw conflict("BOOKING_ALREADY_STARTED","已開始的預約不可取消");
     }

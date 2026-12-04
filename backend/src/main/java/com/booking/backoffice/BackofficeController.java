@@ -16,21 +16,21 @@ import org.springframework.web.bind.annotation.*;
 
 @RestController
 @RequestMapping("/api/v1/backoffice")
-@Tag(name = "櫃台作業", description = "櫃台人員與管理員共用的每日排程、訂單、代訂及報到操作")
+@Tag(name = "場館後台作業", description = "管理員（ADMIN，場館工作人員）的每日排程、訂單、代訂及報到操作")
 @PreAuthorize("hasRole('FRONT_DESK')")
 @SecurityRequirement(name="bearerAuth")
 public class BackofficeController {
     private final BackofficeService service;
     public BackofficeController(BackofficeService service) { this.service=service; }
     @GetMapping("/timetable")
-    @Operation(summary = "查詢每日排程看板", description = "依日期取得場地排程及訂單狀態，供櫃台與管理員查看。")
+    @Operation(summary = "查詢每日排程看板", description = "依日期取得場地排程及訂單狀態，供管理員查看。")
     public TimetableResponse timetable(@RequestParam LocalDate date) { return service.timetable(date); }
     @GetMapping("/orders")
     @Operation(summary = "查詢後台訂單", description = "依日期選擇性篩選後台訂單，並以頁碼及每頁筆數分頁。")
     public OrderPage list(@RequestParam(required=false) LocalDate date,@RequestParam(defaultValue="0") @Min(0) int page,
             @RequestParam(defaultValue="20") @Min(1) @Max(100) int size) { return service.list(date,page,size); }
     @PostMapping("/orders") @ResponseStatus(HttpStatus.CREATED)
-    @Operation(summary = "建立現場或電話代訂", description = "由櫃台為顧客建立訂單；需提供 Idempotency-Key 避免重複送出。")
+    @Operation(summary = "建立現場或電話代訂", description = "由管理員為顧客建立現場或電話代訂；需提供 Idempotency-Key 避免重複送出。")
     public OrderResponse create(Authentication auth,@RequestHeader("Idempotency-Key") String key,@Valid @RequestBody StaffOrderRequest request) { return service.create(UUID.fromString(auth.getName()),key,request); }
     @GetMapping("/orders/{orderId}")
     @Operation(summary = "查詢後台訂單明細", description = "取得指定訂單及其目前處理狀態。")
@@ -39,7 +39,7 @@ public class BackofficeController {
     @Operation(summary = "修改後台訂單", description = "依訂單狀態規則調整允許修改的訂單欄位。")
     public OrderResponse edit(@PathVariable UUID orderId,@Valid @RequestBody OrderEdit request) { return service.edit(orderId,request); }
     @PostMapping("/orders/{orderId}/cancellations")
-    @Operation(summary = "由後台取消訂單", description = "由櫃台或管理員取消指定訂單，並更新相關時段與退款狀態。")
+    @Operation(summary = "由後台取消訂單", description = "由管理員取消指定訂單，並更新相關時段與退款狀態。")
     public OrderResponse cancel(@PathVariable UUID orderId,@Valid @RequestBody CancellationRequest request) { return service.cancel(orderId,request); }
     @PostMapping("/orders/{orderId}/check-in")
     @Operation(summary = "辦理顧客報到", description = "核對訂單版本並將有效訂單標記為已報到。")

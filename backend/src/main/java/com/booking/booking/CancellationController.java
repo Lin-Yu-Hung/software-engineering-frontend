@@ -13,7 +13,7 @@ import org.springframework.web.bind.annotation.*;
 @RestController
 @RequestMapping("/api/v1")
 @SecurityRequirement(name="bearerAuth")
-@Tag(name="取消與退款審核", description="會員當天特殊取消申請及場館工作人員人工審核；不執行綠界退刷")
+@Tag(name="取消與退款審核", description="會員當天特殊取消申請及管理員人工審核；不執行綠界退刷")
 public class CancellationController {
     private final CancellationService service;
     public CancellationController(CancellationService service) { this.service=service; }
@@ -25,13 +25,13 @@ public class CancellationController {
     }
     @PostMapping("/backoffice/orders/{orderId}/refund-reviews")
     @PreAuthorize("hasRole('ADMIN')")
-    @Operation(summary="審核一般取消退款", description="僅 ADMIN。需最新 expectedVersion；decision 省略為 APPROVE。核准金額限政策建議金額或全額；REJECT 必填 reviewNote。成功只標記審核結果，不代表已完成退款。")
+    @Operation(summary="審核一般取消退款", description="僅管理員（ADMIN）可用。需最新 expectedVersion；decision 省略為 APPROVE。核准金額限政策建議金額或全額；REJECT 必填 reviewNote。成功只標記審核結果，不代表已完成退款。")
     public OrderResponse refund(Authentication auth,@PathVariable UUID orderId,@Valid @RequestBody RefundReviewRequest request) {
         return service.reviewRefund(orderId,UUID.fromString(auth.getName()),request);
     }
     @PostMapping("/backoffice/orders/{orderId}/special-cancellation-reviews")
     @PreAuthorize("hasRole('ADMIN')")
-    @Operation(summary="審核當天特殊取消申請", description="僅 ADMIN，需最新 expectedVersion 與 APPROVE／REJECT。核准必填 approvedRefundAmount（0 至已付總額），立即取消並釋出；拒絕必填 reviewNote，維持預約有效。核准時重驗開始時間及報到狀態。")
+    @Operation(summary="審核當天特殊取消申請", description="僅管理員（ADMIN）可用，需最新 expectedVersion 與 APPROVE／REJECT。核准必填 approvedRefundAmount（0 至已付總額），立即取消並釋出；拒絕必填 reviewNote，維持預約有效。核准時重驗開始時間及報到狀態。")
     public OrderResponse special(Authentication auth,@PathVariable UUID orderId,@Valid @RequestBody SpecialCancellationReviewRequest request) {
         return service.reviewSpecialCancellation(orderId,UUID.fromString(auth.getName()),request);
     }

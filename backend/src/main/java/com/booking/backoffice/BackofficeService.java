@@ -25,8 +25,8 @@ public class BackofficeService {
         booking.lockAndExpire();booking.validateKey(key);String hash=booking.hash(request);
         var replay=orders.replay(actor,"STAFF_ORDER",key,hash);
         if(replay.isPresent()) return find(replay.get());
-        if(request.source()==Source.MEMBER) throw bad("INVALID_SOURCE","櫃台來源限 WALK_IN 或 PHONE");
-        if(request.paymentMethod()==PaymentMethod.CREDIT_CARD) throw bad("INVALID_PAYMENT_METHOD","櫃台付款方式限 CASH 或 ONSITE_CARD");
+        if(request.source()==Source.MEMBER) throw bad("INVALID_SOURCE","管理員代訂來源限 WALK_IN 或 PHONE");
+        if(request.paymentMethod()==PaymentMethod.CREDIT_CARD) throw bad("INVALID_PAYMENT_METHOD","管理員代訂付款方式限 CASH 或 ONSITE_CARD");
         var priced=booking.priceAvailable(request.items());UUID id=UUID.randomUUID();
         orders.insertOrder(id,booking.number(id),null,actor,null,request.source(),OrderStatus.CONFIRMED,request.paymentMethod(),request.customer(),request.notes().strip(),priced,null);
         orders.remember(actor,"STAFF_ORDER",key,hash,id);return find(id);
