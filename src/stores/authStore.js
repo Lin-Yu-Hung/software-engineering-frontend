@@ -14,6 +14,15 @@ export const userRoles = computed(() => authState.user?.roles || [])
 
 export const isAdmin = computed(() => userRoles.value.includes('ADMIN'))
 
+export const isMember = computed(() => userRoles.value.includes('MEMBER'))
+
+// 個人資料更新後同步目前登入者資訊（不影響 token）
+export function updateCurrentUser(me) {
+  if (authState.user && me) {
+    authState.user = { ...authState.user, ...me }
+  }
+}
+
 export const isFrontDesk = computed(
   () => userRoles.value.includes('FRONT_DESK') || userRoles.value.includes('ADMIN'),
 )
@@ -63,16 +72,21 @@ export async function refreshSession() {
   }
 }
 
+// 路由守衛、App 與各頁面可能同時呼叫；共用同一個 Promise，避免平行 refresh 互相輪替使 token 失效
+let initAuthPromise = null
+
 export async function initAuth() {
   if (authState.initialized) return isAuthenticated.value
-  authState.loading = true
-  try {
-    await refreshSession()
-    return isAuthenticated.value
-  } finally {
-    authState.initialized = true
-    authState.loading = false
+  if (!initAuthPromise) {
+    authState.loading = true
+    initAuthPromise = refreshSession().finally(() => {
+      authState.initialized = true
+      authState.loading = false
+      initAuthPromise = null
+    })
   }
+  await initAuthPromise
+  return isAuthenticated.value
 }
 
 export async function logout() {

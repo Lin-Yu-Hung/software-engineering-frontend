@@ -1,9 +1,10 @@
 <script setup>
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { getMyOrders, cancelMyOrder, getCourts, getOrder } from '../../api/booking.js'
 import { isAuthenticated, userRoles, login } from '../../stores/authStore.js'
 import { getTodayTaipei, formatTaipeiDate, formatTaipeiHour, formatTaipeiDateTime } from '../../utils/taipeiTime.js'
+import { evaluateCancellation, FULL_REFUND_MIN_DAYS } from '../../utils/cancellationPolicy.js'
 
 const router = useRouter()
 const route = useRoute()
@@ -133,21 +134,26 @@ const isSlotPeak = (startAtStr) => {
   return hour >= 18 || dow === 'Sat' || dow === 'Sun'
 }
 
+// 每分鐘更新一次「現在時間」，讓已開始 / 跨日的訂單即時切換可操作狀態
+const nowTick = ref(new Date())
+let nowTimer = null
+onMounted(() => {
+  nowTimer = setInterval(() => { nowTick.value = new Date() }, 60 * 1000)
+})
+onBeforeUnmount(() => {
+  if (nowTimer) clearInterval(nowTimer)
+})
+
+// 以「訂單」為單位顯示：一筆訂單含多個時段時只能整筆取消（規格 4.2 / 5.4）
 const bookings = computed(() => {
   const result = []
   for (const order of ordersData.value) {
-    for (const item of order.items || []) {
+    const sortedItems = [...(order.items || [])].sort(
+      (a, b) => new Date(a.startAt) - new Date(b.startAt),
+    )
+    const slots = sortedItems.map((item) => {
       const court = courtMap.value[item.courtId] || {}
-      result.push({
-        // 訂單層級
-        orderId: order.id,
-        id: order.orderNumber,
-        status: STATUS_MAP[order.status] || 'cancelled',
-        payment: getPaymentLabel(order),
-        checkedIn: Boolean(order.checkedInAt),
-        createdAt: formatTaipeiDateTime(order.createdAt),
-        canCancel: (order.status === 'CONFIRMED' || order.status === 'PENDING_PAYMENT'),
-        // 時段層級
+      return {
         itemId: item.id,
         date: formatTaipeiDate(item.startAt),
         courtName: court.name || `場地 (${item.courtId.slice(0, 6)})`,
@@ -156,11 +162,28 @@ const bookings = computed(() => {
         endSlotStr: formatTaipeiHour(item.endAt),
         price: item.unitPrice,
         isPeak: isSlotPeak(item.startAt),
-      })
-    }
+      }
+    })
+    result.push({
+      orderId: order.id,
+      id: order.orderNumber,
+      status: STATUS_MAP[order.status] || 'cancelled',
+      payment: getPaymentLabel(order),
+      checkedIn: Boolean(order.checkedInAt),
+      createdAt: formatTaipeiDateTime(order.createdAt),
+      totalAmount: order.totalAmount,
+      refundStatus: order.refundStatus,
+      cancellationReason: order.cancellationReason,
+      firstDate: slots[0]?.date || '',
+      lastDate: slots[slots.length - 1]?.date || '',
+      slots,
+      policy: evaluateCancellation(order, nowTick.value),
+    })
   }
-  return result.sort((a, b) => a.date.localeCompare(b.date))
+  return result.sort((a, b) => a.firstDate.localeCompare(b.firstDate))
 })
+
+const isUpcoming = (b) => b.lastDate >= today && b.status !== 'cancelled'
 
 // ==============================
 // Tab 過濾
@@ -175,8 +198,8 @@ const tabs = [
 
 const filteredBookings = computed(() => {
   return bookings.value.filter((b) => {
-    if (activeTab.value === 'upcoming') return b.date >= today && b.status !== 'cancelled'
-    if (activeTab.value === 'past') return b.date < today || b.status === 'cancelled'
+    if (activeTab.value === 'upcoming') return isUpcoming(b)
+    if (activeTab.value === 'past') return !isUpcoming(b)
     return true
   })
 })
@@ -203,21 +226,30 @@ const openCancelDialog = (booking) => {
   cancelDialog.value = true
 }
 
-const getRefundInfo = (booking) => {
-  const bookDate = new Date(booking.date)
-  const todayDate = new Date(today)
-  const diffDays = Math.ceil((bookDate - todayDate) / (1000 * 60 * 60 * 24))
-  if (diffDays >= 3) return { rate: 100, amount: booking.price, label: '預約日前 3 天以上', color: 'success' }
-  if (diffDays >= 1) return { rate: 50, amount: Math.floor(booking.price * 0.5), label: '預約日前 1 ~ 2 天', color: 'warning' }
-  return { rate: 0, amount: 0, label: '預約當天', color: 'error' }
-}
+// 開啟視窗後以「送出當下」重新試算，避免停留在頁面時跨過 23:59 分界
+const cancelPolicy = computed(() => {
+  if (!cancelTarget.value) return null
+  const order = ordersData.value.find((o) => o.id === cancelTarget.value.orderId)
+  return order ? evaluateCancellation(order, nowTick.value) : null
+})
 
 const confirmCancel = async () => {
   if (!cancelTarget.value) return
+  const reason = cancelReason.value.trim()
+  if (!reason) {
+    cancelError.value = '請填寫取消原因'
+    return
+  }
+  const latest = ordersData.value.find((o) => o.id === cancelTarget.value.orderId)
+  const policy = latest ? evaluateCancellation(latest, new Date()) : null
+  if (!policy || policy.kind !== 'GENERAL') {
+    cancelError.value = policy?.reason || '此訂單目前無法線上取消'
+    return
+  }
   cancelling.value = true
   cancelError.value = ''
   try {
-    await cancelMyOrder(cancelTarget.value.orderId, cancelReason.value.trim())
+    await cancelMyOrder(cancelTarget.value.orderId, reason)
     cancelDialog.value = false
     await loadData()
   } catch (err) {
@@ -348,7 +380,7 @@ const confirmCancel = async () => {
           {{ tab.label }}
           <span v-if="tab.value === 'upcoming'"
                 class="ml-0.5 bg-emerald-100 text-emerald-700 text-2xs font-bold px-1.5 py-0.5 rounded-full">
-            {{ bookings.filter(b => b.date >= today && b.status !== 'cancelled').length }}
+            {{ bookings.filter(isUpcoming).length }}
           </span>
         </button>
       </div>
@@ -379,7 +411,7 @@ const confirmCancel = async () => {
 
       <!-- 預約卡片列表 -->
       <div v-else class="space-y-3">
-        <div v-for="booking in filteredBookings" :key="`${booking.orderId}_${booking.itemId}`"
+        <div v-for="booking in filteredBookings" :key="booking.orderId"
              class="bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
 
           <!-- 卡片頂部狀態列 -->
@@ -399,55 +431,74 @@ const confirmCancel = async () => {
             </v-chip>
           </div>
 
-          <!-- 卡片主體 -->
-          <div class="p-5 flex items-center justify-between gap-4">
-            <div class="flex items-center gap-4 min-w-0">
-              <div :class="['w-12 h-12 rounded-xl flex items-center justify-center shrink-0',
+          <!-- 卡片主體：訂單內所有時段 -->
+          <div class="p-5 space-y-3">
+            <div v-for="s in booking.slots" :key="s.itemId" class="flex items-center gap-4 min-w-0">
+              <div :class="['w-10 h-10 rounded-xl flex items-center justify-center shrink-0',
                             booking.status === 'cancelled' ? 'bg-slate-100 text-slate-400' : 'bg-emerald-100 text-emerald-600']">
-                <v-icon icon="mdi-badminton" size="26"></v-icon>
+                <v-icon icon="mdi-badminton" size="22"></v-icon>
               </div>
-
-              <div class="min-w-0">
-                <p :class="['font-bold text-base truncate',
+              <div class="min-w-0 flex-1">
+                <p :class="['font-bold text-sm truncate',
                             booking.status === 'cancelled' ? 'text-slate-400' : 'text-slate-800']">
-                  {{ booking.courtName }}
+                  {{ s.courtName }}
+                  <span class="text-xs font-normal text-slate-400 ml-1">{{ s.courtType }}</span>
                 </p>
                 <div class="flex items-center gap-2 mt-0.5 flex-wrap text-xs text-slate-500">
                   <span class="flex items-center gap-1 whitespace-nowrap">
                     <v-icon icon="mdi-calendar" size="12"></v-icon>
-                    {{ booking.date }}
+                    {{ s.date }}
                   </span>
                   <span class="flex items-center gap-1 whitespace-nowrap">
                     <v-icon icon="mdi-clock-outline" size="12"></v-icon>
-                    {{ booking.slot }} ~ {{ booking.endSlotStr }}
+                    {{ s.slot }} ~ {{ s.endSlotStr }}
                   </span>
-                  <span class="text-slate-400 whitespace-nowrap">{{ booking.courtType }}</span>
-                </div>
-                <div class="mt-1.5 flex items-center gap-2 flex-wrap">
-                  <span class="text-sm font-bold text-emerald-600">${{ booking.price }}</span>
-                  <v-chip :color="booking.isPeak ? 'amber' : 'slate'" size="x-small"
+                  <v-chip :color="s.isPeak ? 'amber' : 'slate'" size="x-small"
                           variant="tonal" class="!px-1.5 font-semibold">
-                    {{ booking.isPeak ? '尖峰' : '離峰' }}
-                  </v-chip>
-                  <v-chip size="x-small" color="grey" variant="tonal" class="!px-1.5 font-medium">
-                    {{ booking.payment }}
-                  </v-chip>
-                  <v-chip v-if="booking.checkedIn" color="success" size="x-small"
-                          variant="tonal" class="!px-1.5 font-medium">
-                    <v-icon icon="mdi-check" size="11" class="mr-0.5"></v-icon>已報到
+                    {{ s.isPeak ? '尖峰' : '離峰' }}
                   </v-chip>
                 </div>
               </div>
+              <span class="text-sm font-semibold text-slate-600 shrink-0">${{ s.price }}</span>
+            </div>
+          </div>
+
+          <!-- 卡片底部：總額、付款、報到、取消 -->
+          <div class="px-5 py-3 border-t border-slate-100 flex items-center justify-between gap-3 flex-wrap">
+            <div class="flex items-center gap-2 flex-wrap">
+              <span class="text-sm font-bold text-emerald-600">總額 ${{ booking.totalAmount }}</span>
+              <v-chip size="x-small" color="grey" variant="tonal" class="!px-1.5 font-medium">
+                {{ booking.payment }}
+              </v-chip>
+              <v-chip v-if="booking.checkedIn" color="success" size="x-small"
+                      variant="tonal" class="!px-1.5 font-medium">
+                <v-icon icon="mdi-check" size="11" class="mr-0.5"></v-icon>已報到
+              </v-chip>
+              <v-chip v-if="booking.refundStatus === 'PENDING_REVIEW'" color="warning" size="x-small"
+                      variant="tonal" class="!px-1.5 font-medium">
+                <v-icon icon="mdi-cash-clock" size="11" class="mr-0.5"></v-icon>退款待審核
+              </v-chip>
             </div>
 
-            <!-- 取消按鈕 -->
-            <div v-if="booking.canCancel && booking.date >= today" class="shrink-0">
-              <v-btn color="error" variant="outlined" size="small" rounded="lg"
-                     prepend-icon="mdi-cancel" class="!px-3 font-semibold"
-                     @click="openCancelDialog(booking)">
-                取消預約
-              </v-btn>
-            </div>
+            <!-- 一般取消（預約日前 1 天以前，整筆取消） -->
+            <v-btn v-if="booking.policy.kind === 'GENERAL'"
+                   color="error" variant="outlined" size="small" rounded="lg"
+                   prepend-icon="mdi-cancel" class="!px-3 font-semibold"
+                   @click="openCancelDialog(booking)">
+              取消整筆預約
+            </v-btn>
+
+            <!-- 預約日當天：不可線上直接取消 -->
+            <span v-else-if="booking.policy.kind === 'SAME_DAY'"
+                  class="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5 flex items-center gap-1">
+              <v-icon icon="mdi-information-outline" size="14"></v-icon>
+              預約日當天不可線上取消，如有特殊情況請洽場館櫃台
+            </span>
+          </div>
+
+          <div v-if="booking.status === 'cancelled' && booking.cancellationReason"
+               class="px-5 pb-3 text-xs text-slate-400">
+            取消原因：{{ booking.cancellationReason }}
           </div>
         </div>
       </div>
@@ -466,46 +517,61 @@ const confirmCancel = async () => {
         </div>
 
         <v-card-text class="p-6 space-y-4">
-          <!-- 預約資訊摘要 -->
+          <!-- 預約資訊摘要（整筆訂單） -->
           <div class="bg-slate-50 rounded-xl p-4 border border-slate-200 text-sm space-y-2">
             <div class="flex justify-between">
-              <span class="text-slate-500">場地</span>
-              <span class="font-bold text-slate-800">{{ cancelTarget.courtName }}</span>
+              <span class="text-slate-500">訂單編號</span>
+              <span class="font-mono font-semibold text-slate-700">{{ cancelTarget.id }}</span>
             </div>
-            <div class="flex justify-between">
-              <span class="text-slate-500">預約時段</span>
-              <span class="font-medium text-slate-700">
-                {{ cancelTarget.date }} {{ cancelTarget.slot }}
-              </span>
+            <div v-for="s in cancelTarget.slots" :key="s.itemId" class="flex justify-between">
+              <span class="text-slate-500">{{ s.courtName }}</span>
+              <span class="font-medium text-slate-700">{{ s.date }} {{ s.slot }}~{{ s.endSlotStr }}</span>
             </div>
-            <div class="flex justify-between">
-              <span class="text-slate-500">已付金額</span>
-              <span class="font-bold text-emerald-600">${{ cancelTarget.price }}</span>
+            <div class="flex justify-between pt-2 border-t border-slate-200">
+              <span class="text-slate-500">訂單總額</span>
+              <span class="font-bold text-emerald-600">${{ cancelTarget.totalAmount }}</span>
             </div>
           </div>
 
-          <!-- 退款計算 -->
-          <div :class="['rounded-xl p-4 border text-sm',
-                        getRefundInfo(cancelTarget).rate === 100 ? 'bg-emerald-50 border-emerald-200' :
-                        getRefundInfo(cancelTarget).rate === 50  ? 'bg-amber-50 border-amber-200' :
-                                                                   'bg-rose-50 border-rose-200']">
+          <!-- 退款試算（依取消與退款政策） -->
+          <div v-if="cancelPolicy && cancelPolicy.kind === 'GENERAL'"
+               :class="['rounded-xl p-4 border text-sm',
+                        cancelPolicy.rate === 100 ? 'bg-emerald-50 border-emerald-200' : 'bg-amber-50 border-amber-200']">
             <p class="font-bold text-slate-700 mb-2 flex items-center gap-1.5">
               <v-icon icon="mdi-calculator-variant" size="16"></v-icon>
-              退款計算（{{ getRefundInfo(cancelTarget).label }}取消）
+              退款試算（{{ cancelPolicy.reason }}，距預約日 {{ cancelPolicy.daysBefore }} 天）
             </p>
-            <div class="flex justify-between items-center">
-              <span class="text-slate-500 text-sm">退款比例：{{ getRefundInfo(cancelTarget).rate }}%</span>
-              <span :class="['font-bold text-xl',
-                             getRefundInfo(cancelTarget).rate > 0 ? 'text-emerald-600' : 'text-rose-600']">
-                退款 ${{ getRefundInfo(cancelTarget).amount }}
-              </span>
-            </div>
+            <template v-if="cancelPolicy.isPaid">
+              <div class="flex justify-between items-center">
+                <span class="text-slate-500 text-sm">預設退款比例：{{ cancelPolicy.rate }}%</span>
+                <span class="font-bold text-xl text-emerald-600">預估退款 ${{ cancelPolicy.refundAmount }}</span>
+              </div>
+              <p class="text-xs text-slate-500 mt-2 leading-relaxed">
+                退款將標記為「退款待審核」，實際金額以場館審核為準。50% 退款如有小數一律無條件捨去。
+                線上刷卡將退回原信用卡；現場付款請至櫃台辦理。
+              </p>
+            </template>
+            <p v-else class="text-xs text-slate-500">此訂單尚未付款，取消後無須退款。</p>
+          </div>
+          <div v-else-if="cancelPolicy"
+               class="rounded-xl p-4 border text-sm bg-rose-50 border-rose-200 text-rose-700">
+            {{ cancelPolicy.reason }}
           </div>
 
-          <!-- 取消原因（選填） -->
+          <p class="text-xs text-slate-500 leading-relaxed">
+            退款政策：預約日 {{ FULL_REFUND_MIN_DAYS }} 天前（含）以上全額退款；1～4 天前退 50%；預約日當天不可線上取消（以台灣時間 23:59 為日分界，多時段訂單以最早時段日期計算）。
+          </p>
+
+          <!-- 不可恢復警告 -->
+          <div class="rounded-lg p-3 bg-rose-50 border border-rose-200 text-xs text-rose-700 font-semibold flex items-start gap-1.5">
+            <v-icon icon="mdi-alert" size="14" class="mt-0.5"></v-icon>
+            送出後將整筆取消並立即釋出所有時段，且無法恢復。
+          </div>
+
+          <!-- 取消原因（必填） -->
           <div>
-            <label class="text-xs font-semibold text-slate-600 block mb-1.5">取消原因（選填）</label>
-            <input v-model="cancelReason" type="text" placeholder="例如：臨時有事無法出席"
+            <label class="text-xs font-semibold text-slate-600 block mb-1.5">取消原因（必填）</label>
+            <input v-model="cancelReason" type="text" maxlength="200" placeholder="例如：臨時有事無法出席"
                    class="w-full border border-slate-200 rounded-lg px-3.5 py-2.5 text-sm focus:outline-rose-500 bg-white" />
           </div>
 
@@ -518,8 +584,10 @@ const confirmCancel = async () => {
               保留預約
             </v-btn>
             <v-btn color="error" variant="flat" rounded="lg" class="flex-1 font-semibold"
-                   prepend-icon="mdi-check" :loading="cancelling" @click="confirmCancel">
-              確認取消
+                   prepend-icon="mdi-check" :loading="cancelling"
+                   :disabled="!cancelPolicy || cancelPolicy.kind !== 'GENERAL' || !cancelReason.trim()"
+                   @click="confirmCancel">
+              確認整筆取消
             </v-btn>
           </div>
         </v-card-text>
