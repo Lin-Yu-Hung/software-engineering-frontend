@@ -38,6 +38,7 @@ import {
   shiftDateStr,
   slotEpochKey,
 } from '../../utils/taipeiTime'
+import AdminAccountDialog from './components/AdminAccountDialog.vue'
 import AdminLoginCard from './components/AdminLoginCard.vue'
 import AdminOrdersPanel from './components/AdminOrdersPanel.vue'
 import AdminSettingsDialog from './components/AdminSettingsDialog.vue'
@@ -738,6 +739,7 @@ const submitQuickBooking = async () => {
 // 10. 管理員設定彈窗
 // ==============================
 const settingsDialogOpen = ref(false)
+const adminAccountDialogOpen = ref(false)
 
 const handleSettingsUpdated = async () => {
   await Promise.all([loadTimetable(), loadAdminCourtDirectory()])
@@ -939,6 +941,20 @@ const handleSettingsUpdated = async () => {
             @click="settingsDialogOpen = true"
           >
             場館營運設定
+          </v-btn>
+
+          <!-- 管理員專用：建立管理員帳號 (S9) -->
+          <v-btn
+            v-if="isAdmin"
+            color="secondary"
+            variant="tonal"
+            prepend-icon="mdi-shield-account"
+            rounded="lg"
+            size="small"
+            class="!px-4 font-semibold"
+            @click="adminAccountDialogOpen = true"
+          >
+            建立管理員
           </v-btn>
         </div>
       </div>
@@ -2127,6 +2143,13 @@ const handleSettingsUpdated = async () => {
         v-model="settingsDialogOpen"
         :today-date="todayDate"
         @updated="handleSettingsUpdated"
+        @toast="handleChildToast"
+      />
+
+      <!-- 彈窗 F：建立管理員帳號 (S9) -->
+      <AdminAccountDialog
+        v-if="isAdmin"
+        v-model="adminAccountDialogOpen"
         @toast="handleChildToast"
       />
     </template>
