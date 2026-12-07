@@ -9,7 +9,10 @@ import org.springframework.stereotype.Repository;
 @Repository
 public class BookingRepository {
     private final JdbcTemplate jdbc;
-    public BookingRepository(JdbcTemplate jdbc) { this.jdbc = jdbc; }
+    private final CancellationPolicy cancellationPolicy;
+    public BookingRepository(JdbcTemplate jdbc, CancellationPolicy cancellationPolicy) {
+        this.jdbc = jdbc; this.cancellationPolicy = cancellationPolicy;
+    }
     public Optional<UUID> replay(UUID actor, String operation, String key, String hash) {
         return jdbc.query("SELECT request_hash,resource_id FROM booking_request_keys WHERE actor_id=? AND operation=? AND request_key=?",
                 (rs, row) -> {
@@ -66,14 +69,26 @@ public class BookingRepository {
         }
     }
     public Optional<OrderResponse> order(UUID id) {
-        return jdbc.query("SELECT * FROM booking_orders WHERE id=?", (rs,row) -> new OrderResponse(id,
+        return jdbc.query("SELECT * FROM booking_orders WHERE id=?", (rs,row) -> {
+            var items = orderItems(id);
+            var status = OrderStatus.valueOf(rs.getString("status"));
+            var payment = PaymentStatus.valueOf(rs.getString("payment_status"));
+            var special = SpecialCancelStatus.valueOf(rs.getString("special_cancel_status"));
+            var checkedIn = rs.getObject("checked_in_at", OffsetDateTime.class);
+            long total = rs.getLong("total_amount");
+            return new OrderResponse(id,
                 rs.getString("order_number"),rs.getObject("member_id", UUID.class),Source.valueOf(rs.getString("source")),
-                OrderStatus.valueOf(rs.getString("status")),PaymentStatus.valueOf(rs.getString("payment_status")),
+                status,payment,
                 PaymentMethod.valueOf(rs.getString("payment_method")),RefundStatus.valueOf(rs.getString("refund_status")),
                 new Customer(rs.getString("customer_name"),rs.getString("customer_phone")),rs.getString("notes"),"TWD",
                 rs.getLong("total_amount"),rs.getLong("pricing_version"),rs.getObject("expires_at", OffsetDateTime.class),
                 rs.getObject("created_at", OffsetDateTime.class),rs.getObject("cancelled_at", OffsetDateTime.class),
-                rs.getString("cancellation_reason"),rs.getObject("checked_in_at",OffsetDateTime.class),rs.getLong("version"),orderItems(id)), id).stream().findFirst();
+                rs.getString("cancellation_reason"),checkedIn,rs.getLong("version"),items,
+                rs.getObject("suggested_refund_amount",Long.class),rs.getObject("approved_refund_amount",Long.class),
+                special,rs.getString("special_cancel_reason"),rs.getString("review_note"),
+                rs.getObject("reviewed_by",UUID.class),rs.getObject("reviewed_at",OffsetDateTime.class),
+                cancellationPolicy.describe(status,payment,total,checkedIn,special,items));
+        }, id).stream().findFirst();
     }
     public OrderPage memberOrders(UUID member, String scope, int page, int size, OffsetDateTime now) {
         String filter = switch (scope) {
@@ -88,9 +103,27 @@ public class BookingRepository {
                 (rs,row) -> rs.getObject(1,UUID.class),args.toArray());
         return new OrderPage(ids.stream().map(id -> order(id).orElseThrow()).toList(),page,size,count,(count+size-1)/size);
     }
-    public void cancel(UUID id, String reason, OffsetDateTime now) {
+    public void cancel(UUID id, String reason, OffsetDateTime now, long suggestedRefundAmount) {
         jdbc.update("DELETE FROM slot_claims WHERE order_id=?",id);
-        jdbc.update("UPDATE booking_orders SET status='CANCELLED',cancelled_at=?,cancellation_reason=?,refund_status=CASE WHEN payment_status='PAID' THEN 'PENDING_REVIEW' ELSE 'NOT_REQUIRED' END,version=version+1 WHERE id=?", now,reason.strip(),id);
+        jdbc.update("UPDATE booking_orders SET status='CANCELLED',cancelled_at=?,cancellation_reason=?,suggested_refund_amount=?,refund_status=CASE WHEN payment_status='PAID' THEN 'PENDING_REVIEW' ELSE 'NOT_REQUIRED' END,version=version+1 WHERE id=?", now,reason.strip(),suggestedRefundAmount,id);
+    }
+    public void submitSpecialCancellation(UUID id, String reason) {
+        jdbc.update("UPDATE booking_orders SET special_cancel_status='PENDING',special_cancel_reason=?,version=version+1 WHERE id=?",reason.strip(),id);
+    }
+    public void reviewRefund(UUID id, RefundStatus status, long amount, String note, UUID actor, OffsetDateTime at) {
+        jdbc.update("UPDATE booking_orders SET refund_status=?,approved_refund_amount=?,review_note=?,reviewed_by=?,reviewed_at=?,version=version+1 WHERE id=?",
+                status.name(),amount,note,actor,at,id);
+    }
+    public void reviewSpecialCancellation(OrderResponse order, boolean approve, Long amount, RefundStatus refund,
+            String note, UUID actor, OffsetDateTime at) {
+        if (approve) jdbc.update("DELETE FROM slot_claims WHERE order_id=?",order.id());
+        jdbc.update("""
+                UPDATE booking_orders SET special_cancel_status=?,status=?,refund_status=?,
+                    cancelled_at=?,cancellation_reason=?,suggested_refund_amount=?,approved_refund_amount=?,
+                    review_note=?,reviewed_by=?,reviewed_at=?,version=version+1 WHERE id=?
+                """,approve?"APPROVED":"REJECTED",approve?"CANCELLED":"CONFIRMED",refund.name(),
+                approve?at:null,approve?order.specialCancelReason():null,approve?Long.valueOf(0):order.suggestedRefundAmount(),
+                amount,note,actor,at,order.id());
     }
     public String paidReference(UUID id) { return jdbc.queryForObject("SELECT paid_reference FROM booking_orders WHERE id=?",String.class,id); }
     public void paid(UUID id, String reference) {

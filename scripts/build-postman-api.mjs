@@ -41,7 +41,7 @@ api('DELETE', '/api/v1/holds/{{holdId}}', '釋放我的保留', '只釋放指定
 api('POST', '/api/v1/orders', '由保留建立待付款訂單', '先設定有效 holdId；會員付款方式使用 CREDIT_CARD。金額由後端計算。本請求只建立待付款訂單，不會實際刷卡。回應 id 請填入 orderId。', { body: { holdId: '{{holdId}}', customer: contact, paymentMethod: 'CREDIT_CARD' }, idempotent: true })
 api('GET', '/api/v1/orders?scope=all&page=0&size=20', '查詢我的訂單清單', 'scope 可用 all、upcoming、past；page 從 0 開始，size 為 1–100。只查詢，不需要 body。')
 api('GET', '/api/v1/orders/{{orderId}}', '查詢我的訂單明細', '只能查詢自己的 orderId；無 body。回應 version 可供後台操作使用。')
-api('POST', '/api/v1/orders/{{orderId}}/cancellations', '取消我的訂單', '請填入自己的 orderId 與取消原因；成功後釋放時段。已付款訂單的退款仍需金流流程處理。', { body: cancel })
+api('POST', '/api/v1/orders/{{orderId}}/cancellations', '取消我的訂單', '限本人且至少提前 1 個台灣日曆天；整筆取消，已開始或已報到不可取消。後端保存建議退款金額：5 天前含以上 100%、1～4 天前 50% 整數捨去；當天回 409，改用特殊申請。', { body: cancel })
 folder('05｜管理員場地設定', '需 ADMIN 身分；請先以管理員登入並更新 accessToken。')
 api('GET', '/api/v1/backoffice/courts', '查詢後台所有場地', '包含停用場地，不需要 body。')
 api('GET', '/api/v1/backoffice/courts/{{courtId}}', '查詢後台場地明細', '取得目前場地與 version；無 body。修改前先查詢最新版本。')
@@ -76,11 +76,17 @@ folder('10｜本機示範付款', '需 ADMIN 且 DEMO_PAYMENTS_ENABLED=true；Az
 api('POST', '/api/v1/demo/orders/{{orderId}}/confirm-payment', '模擬付款成功', '只供本機展示，不會實際扣款。範例 amount=300，必須改成指定訂單 totalAmount 的精確整數金額。', { body: { amount: 300 } })
 folder('11｜管理員帳號', '需以既有 ADMIN 登入並將其權杖填入 accessToken；一般會員與櫃台不可操作。')
 api('POST', '/api/v1/backoffice/admins', '新增管理員帳號', '僅新增帳號，不提升既有會員角色或切換目前登入身分。Email 不可重複；密碼 8–72 字元、UTF-8 最多 72 bytes，不強制大小寫或特殊符號。第一位管理員仍需由本機初始化或資料庫授權。回應 201；重複 Email 回 409，驗證失敗回 400 並附 errors 欄位。', { body: { email: 'admin-new@example.test', password: 'AdminDemo123!', name: '新管理員', phone: '0912345678' } })
+folder('12｜取消與退款審核', 'V9 新增；先查詢訂單取得 orderId、version、建議金額。特殊申請用本人 MEMBER，兩種審核改用 ADMIN 權杖。成功皆回 200 與訂單，不會執行真實退款。')
+api('POST', '/api/v1/orders/{{orderId}}/special-cancellation-requests', '提出當天特殊取消申請', '限本人 CONFIRMED、當天且尚未開始／報到的訂單；送出後 specialCancelStatus=PENDING，預約仍有效且不釋出時段。每筆訂單只可申請一次。', { body: { reason: '當天身體不適，申請特殊取消' } })
+api('POST', '/api/v1/backoffice/orders/{{orderId}}/refund-reviews', '審核一般取消退款', 'ADMIN 限定。expectedVersion 請替換為最新訂單 version，approvedRefundAmount 替換為 suggestedRefundAmount 或 totalAmount。decision 省略視為 APPROVE；拒絕改 REJECT、必填 reviewNote，金額省略或 0。', { body: { expectedVersion: 1, decision: 'APPROVE', approvedRefundAmount: 250, reviewNote: '依政策核准，後續人工辦理退款' } })
+api('POST', '/api/v1/backoffice/orders/{{orderId}}/special-cancellation-reviews', '審核當天特殊取消申請', 'ADMIN 限定。需最新 expectedVersion；核准金額 0 至已付總額，核准後取消並釋放。拒絕改 decision=REJECT、必填 reviewNote 並省略金額，原預約維持有效。審核不代表已退款。', { body: { expectedVersion: 2, decision: 'APPROVE', approvedRefundAmount: 100, reviewNote: '核准特殊取消及部分退款' } })
+
+const exampleDate = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Taipei', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(Date.now() + 7 * 86400000))
 
 const collection = {
   info: { name: '羽球場館預約系統｜純 API 與 Body 範例', schema: 'https://schema.getpostman.com/json/collection/v2.1.0/collection.json', description: '每個 HTTP 方法與路徑僅列一次，沒有自動測試或資料產生腳本。需要 JSON body 的請求已填入範例；GET、DELETE 及以 cookie 操作的續期／登出不送 body。預設 baseUrl=http://localhost:8080。可手動改為 Azure origin。請先設定 collection Variables；ID、未來日期、最新版本及 accessToken 必須由你手動從查詢／建立回應複製。按 Send 的新增／修改／刪除請求會實際變更所連資料庫。Azure 固定示範帳號與模擬付款停用。' },
   auth: { type: 'bearer', bearer: [{ key: 'token', value: '{{accessToken}}', type: 'string' }] },
-  variable: Object.entries({ baseUrl: 'http://localhost:8080', accessToken: '', memberEmail: 'postman-member@example.test', memberPassword: 'MemberDemo123!', courtId: '00000000-0000-0000-0000-000000000001', queryDate: '2026-10-23', slotStartAt: '2026-10-23T10:00:00+08:00', holdId: '', orderId: '', exceptionId: '', blockId: '' }).map(([key, value]) => ({ key, value, type: 'string' })),
+  variable: Object.entries({ baseUrl: 'http://localhost:8080', accessToken: '', memberEmail: 'postman-member@example.test', memberPassword: 'MemberDemo123!', courtId: '00000000-0000-0000-0000-000000000001', queryDate: exampleDate, slotStartAt: `${exampleDate}T10:00:00+08:00`, holdId: '', orderId: '', exceptionId: '', blockId: '' }).map(([key, value]) => ({ key, value, type: 'string' })),
   item: folders,
 }
 writeFileSync(new URL('../backend/postman/booking-api.postman_collection.json', import.meta.url), `${JSON.stringify(collection, null, 2)}\n`)

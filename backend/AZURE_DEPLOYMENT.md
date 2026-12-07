@@ -12,9 +12,11 @@
 | Swagger | https://ccu-booking-api-1fd823.azurewebsites.net/swagger-ui.html |
 | 健康檢查 | https://ccu-booking-api-1fd823.azurewebsites.net/api/v1/health |
 | Neon 專案／分支 | booking-demo／production |
-| 資料庫／結構版本 | neondb／Flyway V7 |
+| 資料庫／結構版本 | neondb；本版目標為 Flyway V9（新版部署前雲端仍為 V8） |
 
 部署設定見 [azure/backend.config.json](../azure/backend.config.json)。雲端示範帳號與模擬付款停用；使用自行註冊的會員或已授權帳號。完整本機 Runner 不適用於雲端。
+
+V9 新增取消／退款審核欄位及狀態，部署新版後由 Flyway 自動升級並回補歷史取消紀錄的建議金額。僅新增本機程式不會改變 Azure；執行部署才會更新共用資料庫。
 
 ## Neon 連線
 

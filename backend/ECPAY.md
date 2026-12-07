@@ -288,13 +288,13 @@ FROM booking_orders ORDER BY created_at DESC LIMIT 10;
 | Swagger 回 `401` | token 過期（15 分鐘），重新登入並 Authorize |
 | 訂單一直 `PENDING_PAYMENT` | 檢查 ngrok 是否開著、`.env` 的 `ECPAY_RETURN_URL` 是否正確、是否已 `docker compose up -d backend`；看 `docker compose logs --tail 50 backend` |
 | 資料庫工具 `getaddrinfo ENOTFOUND booking` | Host 要填 `localhost`，不是 `booking` |
-| 測試或腳本說 schema 不是 V8 | 後端未重建；`docker compose up --build -d backend` |
+| 測試或腳本說 schema 不是 V9 | 後端未重建；`docker compose up --build -d backend`，新版包含既有 V8 金流表與 V9 取消審核欄位 |
 
 ---
 
 ## 11. 部署到 Azure
 
-> 部署會在**共用 Neon 資料庫**執行 V8（新增 `payment_transactions` 表，不影響既有資料，但無法撤銷）。部署前請先通知組員。
+> 部署會在**共用 Neon 資料庫**執行尚未套用的 Flyway migration；本版為 V9 取消／退款審核欄位，包含先前 V8 的 `payment_transactions` 表。既有資料保留，V9 會回補歷史取消的建議退款金額。部署前請先通知組員。
 
 1. commit 並部署新版後端（見 [AZURE_DEPLOYMENT.md](AZURE_DEPLOYMENT.md)）
 2. 在 Azure App Service 的「環境變數」加入（Azure 不讀 `.env`）：

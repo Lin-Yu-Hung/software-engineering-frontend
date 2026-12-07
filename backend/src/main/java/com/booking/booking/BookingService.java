@@ -31,13 +31,15 @@ public class BookingService {
     private final Clock clock;
     private final ObjectMapper mapper;
     private final long holdSeconds;
+    private final CancellationPolicy cancellationPolicy;
     public BookingService(BookingRepository repository, InventoryRepository inventory, ScheduleRepository settings,
             ScheduleService schedule, CourtRepository courts, PricingService pricing, PricingEngine engine, Clock clock,
-            ObjectMapper mapper, @Value("${app.booking.hold-seconds:600}") long holdSeconds) {
+            ObjectMapper mapper, CancellationPolicy cancellationPolicy, @Value("${app.booking.hold-seconds:600}") long holdSeconds) {
         this.repository=repository; this.inventory=inventory; this.settings=settings; this.schedule=schedule;
         this.courts=courts; this.pricing=pricing; this.engine=engine; this.clock=clock; this.mapper=mapper;
         if (holdSeconds<60 || holdSeconds>900) throw new IllegalArgumentException("Hold TTL must be 60 to 900 seconds");
         this.holdSeconds=holdSeconds;
+        this.cancellationPolicy=cancellationPolicy;
     }
     public void lockAndExpire() { inventory.lock(); inventory.expire(clock.instant()); }
     public void expire() { lockAndExpire(); }
@@ -82,15 +84,35 @@ public class BookingService {
         return repository.memberOrders(member,scope,page,size,now());
     }
     public OrderResponse cancel(UUID id, UUID member, CancellationRequest request) {
-        lockAndExpire(); var order=ownedOrder(id,member); return cancelOrder(order,request.reason());
+        lockAndExpire(); var order=ownedOrder(id,member);
+        if (order.status()==OrderStatus.CANCELLED) return order;
+        var at=now();
+        assertCancellable(order,at.toInstant());
+        if (cancellationPolicy.daysBefore(order.items(),at.toInstant())<1)
+            throw conflict("SAME_DAY_CANCELLATION_REQUIRED","預約日當天不可直接取消；已確認訂單請提出特殊取消申請，待付款訂單可等待逾時釋出");
+        return cancelOrder(order,request.reason(),at);
     }
     public OrderResponse cancelOrder(OrderResponse order, String reason) {
+        return cancelOrder(order,reason,now());
+    }
+    private OrderResponse cancelOrder(OrderResponse order, String reason, OffsetDateTime at) {
         if (order.status()==OrderStatus.CANCELLED) return order;
+        assertCancellable(order,at.toInstant());
+        if (order.specialCancelStatus()==SpecialCancelStatus.PENDING)
+            throw conflict("SPECIAL_CANCELLATION_PENDING","特殊取消申請審核中，請使用特殊申請審核 API");
+        repository.cancel(order.id(),reason,at,cancellationPolicy.refundAmount(order.items(),order.paymentStatus(),order.totalAmount(),at.toInstant()));
+        return repository.order(order.id()).orElseThrow();
+    }
+    public void assertCancellable(OrderResponse order) {
+        assertCancellable(order,clock.instant());
+    }
+    private void assertCancellable(OrderResponse order, Instant at) {
         if (order.status()==OrderStatus.EXPIRED) throw conflict("ORDER_EXPIRED","訂單已到期");
+        if (order.status()!=OrderStatus.CONFIRMED && order.status()!=OrderStatus.PENDING_PAYMENT)
+            throw conflict("ORDER_NOT_CANCELLABLE","此訂單狀態不可取消");
         if (order.checkedInAt()!=null) throw conflict("ORDER_CHECKED_IN","請先由櫃台撤銷報到再取消訂單");
-        if (order.items().stream().anyMatch(item -> !item.startAt().toInstant().isAfter(clock.instant())))
+        if (order.items().stream().anyMatch(item -> !item.startAt().toInstant().isAfter(at)))
             throw conflict("BOOKING_ALREADY_STARTED","已開始的預約不可取消");
-        repository.cancel(order.id(),reason,now()); return repository.order(order.id()).orElseThrow();
     }
     public OrderResponse ownedOrder(UUID id, UUID member) {
         return repository.order(id).filter(order -> member.equals(order.memberId()))

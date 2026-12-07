@@ -42,12 +42,12 @@
     },
     {
       "key": "queryDate",
-      "value": "2026-10-23",
+      "value": "2026-12-11",
       "type": "string"
     },
     {
       "key": "slotStartAt",
-      "value": "2026-10-23T10:00:00+08:00",
+      "value": "2026-12-11T10:00:00+08:00",
       "type": "string"
     },
     {
@@ -465,7 +465,7 @@
           "name": "取消我的訂單",
           "request": {
             "method": "POST",
-            "description": "請填入自己的 orderId 與取消原因；成功後釋放時段。已付款訂單的退款仍需金流流程處理。",
+            "description": "限本人且至少提前 1 個台灣日曆天；整筆取消，已開始或已報到不可取消。後端保存建議退款金額：5 天前含以上 100%、1～4 天前 50% 整數捨去；當天回 409，改用特殊申請。",
             "header": [
               {
                 "key": "Accept",
@@ -1104,6 +1104,96 @@
             "body": {
               "mode": "raw",
               "raw": "{\n  \"email\": \"admin-new@example.test\",\n  \"password\": \"AdminDemo123!\",\n  \"name\": \"新管理員\",\n  \"phone\": \"0912345678\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "12｜取消與退款審核",
+      "description": "V9 新增；先查詢訂單取得 orderId、version、建議金額。特殊申請用本人 MEMBER，兩種審核改用 ADMIN 權杖。成功皆回 200 與訂單，不會執行真實退款。",
+      "item": [
+        {
+          "name": "提出當天特殊取消申請",
+          "request": {
+            "method": "POST",
+            "description": "限本人 CONFIRMED、當天且尚未開始／報到的訂單；送出後 specialCancelStatus=PENDING，預約仍有效且不釋出時段。每筆訂單只可申請一次。",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/orders/{{orderId}}/special-cancellation-requests",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"reason\": \"當天身體不適，申請特殊取消\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "審核一般取消退款",
+          "request": {
+            "method": "POST",
+            "description": "ADMIN 限定。expectedVersion 請替換為最新訂單 version，approvedRefundAmount 替換為 suggestedRefundAmount 或 totalAmount。decision 省略視為 APPROVE；拒絕改 REJECT、必填 reviewNote，金額省略或 0。",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/backoffice/orders/{{orderId}}/refund-reviews",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"expectedVersion\": 1,\n  \"decision\": \"APPROVE\",\n  \"approvedRefundAmount\": 250,\n  \"reviewNote\": \"依政策核准，後續人工辦理退款\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "審核當天特殊取消申請",
+          "request": {
+            "method": "POST",
+            "description": "ADMIN 限定。需最新 expectedVersion；核准金額 0 至已付總額，核准後取消並釋放。拒絕改 decision=REJECT、必填 reviewNote 並省略金額，原預約維持有效。審核不代表已退款。",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/backoffice/orders/{{orderId}}/special-cancellation-reviews",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"expectedVersion\": 2,\n  \"decision\": \"APPROVE\",\n  \"approvedRefundAmount\": 100,\n  \"reviewNote\": \"核准特殊取消及部分退款\"\n}",
               "options": {
                 "raw": {
                   "language": "json"

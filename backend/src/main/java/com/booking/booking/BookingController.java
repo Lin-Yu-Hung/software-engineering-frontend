@@ -41,6 +41,6 @@ public class BookingController {
     @Operation(summary = "查詢預約訂單", description = "取得目前會員擁有的指定訂單；其他會員無法讀取。")
     public OrderResponse order(Authentication auth,@PathVariable UUID orderId) { return service.order(orderId,member(auth)); }
     @PostMapping("/orders/{orderId}/cancellations")
-    @Operation(summary = "取消預約", description = "取消目前會員擁有的訂單，並依訂單付款狀態更新退款處理狀態及釋出時段。")
+    @Operation(summary = "取消預約", description = "限本人訂單，整筆取消。以台灣日曆日期及最早時段判定，須至少提前 1 天；已開始或已報到拒絕。已付金額於 5 天前（含）以上退 100%、1～4 天前退 50%（整數捨去），保存建議金額並標記 PENDING_REVIEW，不自動退刷。當天回 409，已確認訂單請改用特殊取消申請。")
     public OrderResponse cancel(Authentication auth,@PathVariable UUID orderId,@Valid @RequestBody CancellationRequest request) { return service.cancel(orderId,member(auth),request); }
 }

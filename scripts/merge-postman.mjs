@@ -32,6 +32,11 @@ const folders = stages.map(([filename, folderName, folderDescription], stageInde
   const items = structuredClone(source.item)
   const visit = entries => entries.forEach(item => {
     if (item.request) {
+      // Legacy Phase 6 expects exactly V7; later additive migrations remain compatible.
+      for (const event of item.event || []) {
+        if (Array.isArray(event.script?.exec)) event.script.exec = event.script.exec.map(line =>
+          line.replace("pm.expect(pm.response.json().schemaVersion).to.eql('7')", "pm.expect(Number(pm.response.json().schemaVersion)).to.be.at.least(7)"))
+      }
       number++
       const method = String(item.request.method || 'GET').toUpperCase()
       const endpoint = findEndpoint(typeof item.request.url === 'string' ? item.request.url : item.request.url?.raw)

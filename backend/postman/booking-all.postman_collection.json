@@ -4926,7 +4926,7 @@
             {
               "script": {
                 "exec": [
-                  "pm.test('HTTP 200', () => pm.response.to.have.status(200));\npm.collectionVariables.set('p6Run',pm.variables.replaceIn('{{$guid}}'));pm.test('PostgreSQL UP / schema 7',()=>{pm.expect(pm.response.json().database).to.eql('UP');pm.expect(pm.response.json().schemaVersion).to.eql('7');});"
+                  "pm.test('HTTP 200', () => pm.response.to.have.status(200));\npm.collectionVariables.set('p6Run',pm.variables.replaceIn('{{$guid}}'));pm.test('PostgreSQL UP / schema 7',()=>{pm.expect(pm.response.json().database).to.eql('UP');pm.expect(Number(pm.response.json().schemaVersion)).to.be.at.least(7);});"
                 ],
                 "type": "text/javascript"
               },
