@@ -402,9 +402,9 @@ const submit = async () => {
           取消與退款政策
         </p>
         <ul class="text-amber-700 ml-5 list-disc space-y-0.5">
-          <li>預約日前 <strong>3 天以上</strong>取消：全額退款</li>
-          <li>預約日前 <strong>1 ~ 2 天</strong>取消：退款 50%</li>
-          <li>預約<strong>當天</strong>取消：不予退款</li>
+          <li>預約日前 <strong>5 天以上</strong>取消：全額退款</li>
+          <li>預約日前 <strong>1 ～ 4 天</strong>取消：退款 50%</li>
+          <li>預約<strong>當天</strong>：不可線上取消，如有需要請洽場館</li>
         </ul>
       </div>
 
