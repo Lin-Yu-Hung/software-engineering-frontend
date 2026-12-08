@@ -1,5 +1,5 @@
 <script setup>
-import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
+import { ref, computed, watch, onMounted, onBeforeUnmount } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { getMyOrders, cancelMyOrder, getCourts, getOrder, requestSpecialCancellation } from '../../api/booking.js'
 import { isAuthenticated, userRoles, login } from '../../stores/authStore.js'
@@ -235,19 +235,28 @@ const statusConfig = {
   cancelled: { color: 'error',   label: '已取消/逾期', icon: 'mdi-close-circle' },
 }
 
+// 彈窗內的取消資格：開啟時計算，視窗開著時隨訂單重新載入／時間更新；
+// 關閉後不再更新，避免取消成功後淡出動畫期間閃出「此訂單狀態無法取消」
+const cancelPolicy = ref(null)
+const refreshCancelPolicy = () => {
+  if (!cancelTarget.value) {
+    cancelPolicy.value = null
+    return
+  }
+  const order = ordersData.value.find((o) => o.id === cancelTarget.value.orderId)
+  cancelPolicy.value = order ? resolveCancellationPolicy(order, nowTick.value) : null
+}
+watch([ordersData, nowTick], () => {
+  if (cancelDialog.value) refreshCancelPolicy()
+})
+
 const openCancelDialog = (booking) => {
   cancelTarget.value = booking
   cancelReason.value = ''
   cancelError.value = ''
+  refreshCancelPolicy()
   cancelDialog.value = true
 }
-
-// 開啟視窗後以「送出當下」重新試算，避免停留在頁面時跨過 23:59 分界
-const cancelPolicy = computed(() => {
-  if (!cancelTarget.value) return null
-  const order = ordersData.value.find((o) => o.id === cancelTarget.value.orderId)
-  return order ? resolveCancellationPolicy(order, nowTick.value) : null
-})
 
 // 後端狀態已改變的錯誤：重新載入並顯示對應說明
 const RELOAD_CODES = [
@@ -650,9 +659,9 @@ const NOTICE_CLASS = {
     </template>
 
     <!-- 取消確認彈窗 -->
-    <v-dialog v-model="cancelDialog" max-width="440">
-      <v-card v-if="cancelTarget" rounded="xl" class="overflow-hidden">
-        <div class="bg-rose-600 text-white p-5 flex items-center justify-between">
+    <v-dialog v-model="cancelDialog" max-width="440" scrollable>
+      <v-card v-if="cancelTarget" rounded="xl" class="overflow-hidden flex flex-col max-h-[90vh]">
+        <div class="bg-rose-600 text-white p-5 flex items-center justify-between shrink-0">
           <h3 class="text-base font-bold flex items-center gap-2">
             <v-icon icon="mdi-alert-circle" size="20"></v-icon>
             確認取消預約
@@ -661,7 +670,7 @@ const NOTICE_CLASS = {
                  @click="cancelDialog = false"></v-btn>
         </div>
 
-        <v-card-text class="p-6 space-y-4">
+        <v-card-text class="p-6 space-y-4 overflow-y-auto">
           <!-- 預約資訊摘要（整筆訂單） -->
           <div class="bg-slate-50 rounded-xl p-4 border border-slate-200 text-sm space-y-2">
             <div class="flex justify-between">
@@ -719,11 +728,12 @@ const NOTICE_CLASS = {
             <input v-model="cancelReason" type="text" maxlength="200" placeholder="例如：臨時有事無法出席"
                    class="w-full border border-slate-200 rounded-lg px-3.5 py-2.5 text-sm focus:outline-rose-500 bg-white" />
           </div>
+        </v-card-text>
 
+        <!-- 操作按鈕（固定在底部，小螢幕不需捲動即可看到） -->
+        <div class="px-6 py-4 border-t border-slate-100 bg-white shrink-0 space-y-2">
           <div v-if="cancelError" class="text-xs text-rose-600 font-medium">{{ cancelError }}</div>
-
-          <!-- 操作按鈕 -->
-          <div class="flex gap-2 pt-1">
+          <div class="flex gap-2">
             <v-btn variant="outlined" color="grey" rounded="lg" class="flex-1 font-medium"
                    @click="cancelDialog = false">
               保留預約
@@ -735,14 +745,14 @@ const NOTICE_CLASS = {
               確認整筆取消
             </v-btn>
           </div>
-        </v-card-text>
+        </div>
       </v-card>
     </v-dialog>
 
     <!-- 當天特殊取消申請彈窗 -->
-    <v-dialog v-model="specialDialog" max-width="440">
-      <v-card v-if="specialTarget" rounded="xl" class="overflow-hidden">
-        <div class="bg-amber-500 text-white p-5 flex items-center justify-between">
+    <v-dialog v-model="specialDialog" max-width="440" scrollable>
+      <v-card v-if="specialTarget" rounded="xl" class="overflow-hidden flex flex-col max-h-[90vh]">
+        <div class="bg-amber-500 text-white p-5 flex items-center justify-between shrink-0">
           <h3 class="text-base font-bold flex items-center gap-2">
             <v-icon icon="mdi-file-document-edit-outline" size="20"></v-icon>
             當天特殊取消申請
@@ -751,7 +761,7 @@ const NOTICE_CLASS = {
                  @click="specialDialog = false"></v-btn>
         </div>
 
-        <v-card-text class="p-6 space-y-4">
+        <v-card-text class="p-6 space-y-4 overflow-y-auto">
           <div class="bg-slate-50 rounded-xl p-4 border border-slate-200 text-sm space-y-2">
             <div class="flex justify-between">
               <span class="text-slate-500">訂單編號</span>
@@ -779,10 +789,12 @@ const NOTICE_CLASS = {
                       class="w-full border border-slate-200 rounded-lg px-3.5 py-2.5 text-sm focus:outline-amber-500 bg-white resize-none"></textarea>
             <p class="text-2xs text-slate-400 text-right">{{ specialReason.length }}/200</p>
           </div>
+        </v-card-text>
 
+        <!-- 操作按鈕（固定在底部，小螢幕不需捲動即可看到） -->
+        <div class="px-6 py-4 border-t border-slate-100 bg-white shrink-0 space-y-2">
           <div v-if="specialError" class="text-xs text-rose-600 font-medium">{{ specialError }}</div>
-
-          <div class="flex gap-2 pt-1">
+          <div class="flex gap-2">
             <v-btn variant="outlined" color="grey" rounded="lg" class="flex-1 font-medium"
                    @click="specialDialog = false">
               返回
@@ -794,7 +806,7 @@ const NOTICE_CLASS = {
               送出申請
             </v-btn>
           </div>
-        </v-card-text>
+        </div>
       </v-card>
     </v-dialog>
 
