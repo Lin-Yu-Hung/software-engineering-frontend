@@ -93,3 +93,33 @@ export function evaluateCancellation(order, now = new Date()) {
     refundAmount,
   }
 }
+
+/**
+ * 取得訂單的取消資格（V9）：以後端回傳的 order.cancellationPolicy 為準（後端時鐘計算），
+ * 舊版後端沒有此欄位時才退回前端 evaluateCancellation() 試算。
+ * @returns {ReturnType<typeof evaluateCancellation> & {
+ *   canCancel: boolean, canRequestSpecialCancellation: boolean, source: 'backend' | 'local'
+ * }}
+ */
+export function resolveCancellationPolicy(order, now = new Date()) {
+  const backend = order?.cancellationPolicy
+  if (backend && backend.kind) {
+    return {
+      ...backend,
+      rate: Number(backend.rate) || 0,
+      refundAmount: Number(backend.refundAmount) || 0,
+      canCancel: Boolean(backend.canCancel),
+      canRequestSpecialCancellation: Boolean(backend.canRequestSpecialCancellation),
+      source: 'backend',
+    }
+  }
+  const local = evaluateCancellation(order, now)
+  const specialStatus = order?.specialCancelStatus || 'NONE'
+  return {
+    ...local,
+    canCancel: local.kind === 'GENERAL',
+    canRequestSpecialCancellation:
+      local.kind === 'SAME_DAY' && order?.status === 'CONFIRMED' && specialStatus === 'NONE',
+    source: 'local',
+  }
+}

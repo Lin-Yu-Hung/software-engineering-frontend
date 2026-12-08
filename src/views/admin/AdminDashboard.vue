@@ -25,6 +25,7 @@ import {
   ORDER_STATUS_META,
   PAYMENT_STATUS_META,
   REFUND_STATUS_META,
+  SPECIAL_CANCEL_STATUS_META,
   getPaymentMethodLabel,
   getPriceTypeLabel,
   getSourceLabel,
@@ -42,6 +43,7 @@ import AdminAccountDialog from './components/AdminAccountDialog.vue'
 import AdminLoginCard from './components/AdminLoginCard.vue'
 import AdminOrdersPanel from './components/AdminOrdersPanel.vue'
 import AdminSettingsDialog from './components/AdminSettingsDialog.vue'
+import OrderReviewPanel from './components/OrderReviewPanel.vue'
 
 // ==============================
 // 1. 全域狀態、日期與分頁
@@ -421,9 +423,30 @@ const handleConfirmCancelOrder = async () => {
     )
   } catch (err) {
     showToast(err?.message || '取消訂單失敗', 'error')
+    if (err?.status === 409) {
+      await reloadActiveOrder()
+    }
   } finally {
     orderActionLoading.value = false
   }
+}
+
+// 退款／特殊申請審核完成：更新明細並刷新排程棋盤與列表（核准特殊取消會釋出時段）
+const handleOrderReviewed = async (updated) => {
+  activeOrder.value = updated
+  cancelMode.value = false
+  await refreshAll()
+}
+
+// 審核遇到版本衝突或狀態已變更：重新 GET 最新明細
+const reloadActiveOrder = async () => {
+  if (!activeOrder.value) return
+  try {
+    activeOrder.value = await getBackofficeOrder(activeOrder.value.id)
+  } catch {
+    // 保留目前資料
+  }
+  await refreshAll()
 }
 
 const handleDemoConfirmPayment = async () => {
@@ -1438,13 +1461,36 @@ const handleSettingsUpdated = async () => {
               </v-chip>
 
               <v-chip
-                v-if="activeOrder.refundStatus === 'PENDING_REVIEW'"
+                v-if="
+                  activeOrder.refundStatus &&
+                  activeOrder.refundStatus !== 'NOT_REQUIRED' &&
+                  REFUND_STATUS_META[activeOrder.refundStatus]
+                "
                 size="small"
                 variant="flat"
-                color="error"
+                :color="REFUND_STATUS_META[activeOrder.refundStatus].chipColor"
                 class="!px-3 font-semibold"
               >
-                {{ REFUND_STATUS_META.PENDING_REVIEW.label }}
+                {{ REFUND_STATUS_META[activeOrder.refundStatus].label }}
+              </v-chip>
+
+              <v-chip
+                v-if="
+                  activeOrder.specialCancelStatus &&
+                  activeOrder.specialCancelStatus !== 'NONE'
+                "
+                size="small"
+                variant="flat"
+                :color="
+                  SPECIAL_CANCEL_STATUS_META[activeOrder.specialCancelStatus]
+                    ?.chipColor || 'grey'
+                "
+                class="!px-3 font-semibold"
+              >
+                {{
+                  SPECIAL_CANCEL_STATUS_META[activeOrder.specialCancelStatus]
+                    ?.label || activeOrder.specialCancelStatus
+                }}
               </v-chip>
             </div>
 
@@ -1596,6 +1642,15 @@ const handleSettingsUpdated = async () => {
               }}）
             </div>
 
+            <!-- 退款審核／當天特殊取消審核（V9，僅 ADMIN 可送出） -->
+            <OrderReviewPanel
+              :order="activeOrder"
+              :can-review="isAdmin"
+              @reviewed="handleOrderReviewed"
+              @reload="reloadActiveOrder"
+              @toast="handleChildToast"
+            />
+
             <!-- 取消確認輸入區塊 -->
             <div
               v-if="cancelMode"
@@ -1678,11 +1733,16 @@ const handleSettingsUpdated = async () => {
                 rounded="lg"
                 class="!px-4 font-semibold"
                 prepend-icon="mdi-trash-can-outline"
-                :disabled="Boolean(activeOrder.checkedInAt)"
+                :disabled="
+                  Boolean(activeOrder.checkedInAt) ||
+                  activeOrder.specialCancelStatus === 'PENDING'
+                "
                 :title="
                   activeOrder.checkedInAt
                     ? '已報到訂單須先撤銷報到才能取消'
-                    : ''
+                    : activeOrder.specialCancelStatus === 'PENDING'
+                      ? '此訂單有待審的當天特殊申請，請於上方審核區處理'
+                      : ''
                 "
                 @click="cancelMode = true"
               >
