@@ -25,6 +25,18 @@ export const SOURCE_LABELS = {
 export const REFUND_STATUS_META = {
   NOT_REQUIRED: { label: '無須退款', chipColor: 'grey' },
   PENDING_REVIEW: { label: '待人工審核退款', chipColor: 'error' },
+  APPROVED: { label: '退款已核准（待辦理）', chipColor: 'success' },
+  // REFUNDED 為後端保留狀態，V9 尚無登記退款完成的 API
+  REFUNDED: { label: '已退款', chipColor: 'success' },
+  REJECTED: { label: '退款不核准', chipColor: 'grey' },
+}
+
+// 預約日當天特殊取消申請 (V9)
+export const SPECIAL_CANCEL_STATUS_META = {
+  NONE: { label: '無', chipColor: 'grey' },
+  PENDING: { label: '當天特殊申請待審', chipColor: 'warning' },
+  APPROVED: { label: '特殊取消已核准', chipColor: 'success' },
+  REJECTED: { label: '特殊取消不核准', chipColor: 'grey' },
 }
 
 export const PRICE_TYPE_LABELS = {

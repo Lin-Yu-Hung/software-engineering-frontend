@@ -1,10 +1,10 @@
 <script setup>
-import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
+import { ref, computed, watch, onMounted, onBeforeUnmount } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
-import { getMyOrders, cancelMyOrder, getCourts, getOrder } from '../../api/booking.js'
+import { getMyOrders, cancelMyOrder, getCourts, getOrder, requestSpecialCancellation } from '../../api/booking.js'
 import { isAuthenticated, userRoles, login } from '../../stores/authStore.js'
 import { getTodayTaipei, formatTaipeiDate, formatTaipeiHour, formatTaipeiDateTime } from '../../utils/taipeiTime.js'
-import { evaluateCancellation, FULL_REFUND_MIN_DAYS } from '../../utils/cancellationPolicy.js'
+import { resolveCancellationPolicy, FULL_REFUND_MIN_DAYS } from '../../utils/cancellationPolicy.js'
 
 const router = useRouter()
 const route = useRoute()
@@ -78,13 +78,14 @@ const handleLogin = async () => {
 // 資料載入
 // ==============================
 const ordersData = ref([])
+let loadedDate = null // 上次載入時的台灣日期；跨日後重新向後端取得 cancellationPolicy
 const courtMap = ref({})
 const loading = ref(false)
 const error = ref(null)
 
-const loadData = async () => {
+const loadData = async ({ silent = false } = {}) => {
   if (!isMember.value) return
-  loading.value = true
+  if (!silent) loading.value = true
   error.value = null
   try {
     const [ordersRes, courtsRes] = await Promise.all([
@@ -93,8 +94,9 @@ const loadData = async () => {
     ])
     ordersData.value = ordersRes.content || []
     courtMap.value = courtsRes.reduce((m, c) => { m[c.id] = c; return m }, {})
+    loadedDate = getTodayTaipei()
   } catch (err) {
-    error.value = err?.message || '訂單載入失敗，請重新整理'
+    if (!silent) error.value = err?.message || '訂單載入失敗，請重新整理'
   } finally {
     loading.value = false
   }
@@ -123,7 +125,7 @@ const getPaymentLabel = (order) => {
   }
   if (order.paymentMethod === 'CASH') return '現場現金'
   if (order.paymentMethod === 'ONSITE_CARD') return '現場刷卡'
-  if (order.status === 'CANCELLED' || order.status === 'EXPIRED') return '已退款 / 無需付款'
+  if (order.status === 'CANCELLED' || order.status === 'EXPIRED') return '未付款 / 無需退款'
   return '尚未付款'
 }
 
@@ -134,11 +136,18 @@ const isSlotPeak = (startAtStr) => {
   return hour >= 18 || dow === 'Sat' || dow === 'Sun'
 }
 
-// 每分鐘更新一次「現在時間」，讓已開始 / 跨日的訂單即時切換可操作狀態
+// 取消資格以後端 cancellationPolicy 為準（後端時鐘）；停留頁面時每 5 分鐘或跨日即重新查詢，
+// 避免使用過期的按鈕狀態。後端仍會在送出時重新檢查，不符時回 409。
 const nowTick = ref(new Date())
 let nowTimer = null
+let tickCount = 0
 onMounted(() => {
-  nowTimer = setInterval(() => { nowTick.value = new Date() }, 60 * 1000)
+  nowTimer = setInterval(() => {
+    nowTick.value = new Date()
+    tickCount += 1
+    const dateChanged = loadedDate && getTodayTaipei() !== loadedDate
+    if (dateChanged || tickCount % 5 === 0) loadData({ silent: true })
+  }, 60 * 1000)
 })
 onBeforeUnmount(() => {
   if (nowTimer) clearInterval(nowTimer)
@@ -172,12 +181,19 @@ const bookings = computed(() => {
       checkedIn: Boolean(order.checkedInAt),
       createdAt: formatTaipeiDateTime(order.createdAt),
       totalAmount: order.totalAmount,
+      paid: order.paymentStatus === 'PAID',
       refundStatus: order.refundStatus,
       cancellationReason: order.cancellationReason,
+      suggestedRefundAmount: order.suggestedRefundAmount,
+      approvedRefundAmount: order.approvedRefundAmount,
+      specialCancelStatus: order.specialCancelStatus || 'NONE',
+      specialCancelReason: order.specialCancelReason,
+      reviewNote: order.reviewNote,
+      rawStatus: order.status,
       firstDate: slots[0]?.date || '',
       lastDate: slots[slots.length - 1]?.date || '',
       slots,
-      policy: evaluateCancellation(order, nowTick.value),
+      policy: resolveCancellationPolicy(order, nowTick.value),
     })
   }
   return result.sort((a, b) => a.firstDate.localeCompare(b.firstDate))
@@ -219,19 +235,50 @@ const statusConfig = {
   cancelled: { color: 'error',   label: '已取消/逾期', icon: 'mdi-close-circle' },
 }
 
+// 彈窗內的取消資格：開啟時計算，視窗開著時隨訂單重新載入／時間更新；
+// 關閉後不再更新，避免取消成功後淡出動畫期間閃出「此訂單狀態無法取消」
+const cancelPolicy = ref(null)
+const refreshCancelPolicy = () => {
+  if (!cancelTarget.value) {
+    cancelPolicy.value = null
+    return
+  }
+  const order = ordersData.value.find((o) => o.id === cancelTarget.value.orderId)
+  cancelPolicy.value = order ? resolveCancellationPolicy(order, nowTick.value) : null
+}
+watch([ordersData, nowTick], () => {
+  if (cancelDialog.value) refreshCancelPolicy()
+})
+
 const openCancelDialog = (booking) => {
   cancelTarget.value = booking
   cancelReason.value = ''
   cancelError.value = ''
+  refreshCancelPolicy()
   cancelDialog.value = true
 }
 
-// 開啟視窗後以「送出當下」重新試算，避免停留在頁面時跨過 23:59 分界
-const cancelPolicy = computed(() => {
-  if (!cancelTarget.value) return null
-  const order = ordersData.value.find((o) => o.id === cancelTarget.value.orderId)
-  return order ? evaluateCancellation(order, nowTick.value) : null
-})
+// 後端狀態已改變的錯誤：重新載入並顯示對應說明
+const RELOAD_CODES = [
+  'SAME_DAY_CANCELLATION_REQUIRED',
+  'SPECIAL_CANCELLATION_SAME_DAY_ONLY',
+  'SPECIAL_CANCELLATION_EXISTS',
+  'ORDER_CHECKED_IN',
+  'BOOKING_ALREADY_STARTED',
+  'VERSION_CONFLICT',
+]
+const CANCEL_ERROR_TEXT = {
+  SAME_DAY_CANCELLATION_REQUIRED: '已進入預約日當天，無法直接取消；請改提出特殊取消申請。',
+  SPECIAL_CANCELLATION_SAME_DAY_ONLY: '特殊取消申請僅限預約日當天提出，請改用一般取消。',
+  SPECIAL_CANCELLATION_EXISTS: '此訂單已提出過特殊取消申請，請查看審核結果。',
+  ORDER_CHECKED_IN: '此訂單已完成報到，無法取消或申請。',
+  BOOKING_ALREADY_STARTED: '預約時段已開始，無法取消或申請。',
+}
+const handleActionError = async (err, fallback) => {
+  const text = CANCEL_ERROR_TEXT[err?.code] || err?.message || fallback
+  if (RELOAD_CODES.includes(err?.code)) await loadData({ silent: true })
+  return text
+}
 
 const confirmCancel = async () => {
   if (!cancelTarget.value) return
@@ -241,8 +288,8 @@ const confirmCancel = async () => {
     return
   }
   const latest = ordersData.value.find((o) => o.id === cancelTarget.value.orderId)
-  const policy = latest ? evaluateCancellation(latest, new Date()) : null
-  if (!policy || policy.kind !== 'GENERAL') {
+  const policy = latest ? resolveCancellationPolicy(latest, new Date()) : null
+  if (!policy || !policy.canCancel) {
     cancelError.value = policy?.reason || '此訂單目前無法線上取消'
     return
   }
@@ -253,10 +300,94 @@ const confirmCancel = async () => {
     cancelDialog.value = false
     await loadData()
   } catch (err) {
-    cancelError.value = err?.message || '取消失敗，請再試一次'
+    cancelError.value = await handleActionError(err, '取消失敗，請再試一次')
   } finally {
     cancelling.value = false
   }
+}
+
+// ==============================
+// 預約日當天特殊取消申請（V9）
+// ==============================
+const specialDialog = ref(false)
+const specialTarget = ref(null)
+const specialReason = ref('')
+const specialSubmitting = ref(false)
+const specialError = ref('')
+
+const openSpecialDialog = (booking) => {
+  specialTarget.value = booking
+  specialReason.value = ''
+  specialError.value = ''
+  specialDialog.value = true
+}
+
+const submitSpecial = async () => {
+  if (!specialTarget.value) return
+  const reason = specialReason.value.trim()
+  if (!reason) {
+    specialError.value = '請填寫申請原因'
+    return
+  }
+  specialSubmitting.value = true
+  specialError.value = ''
+  try {
+    await requestSpecialCancellation(specialTarget.value.orderId, reason)
+    specialDialog.value = false
+    await loadData()
+  } catch (err) {
+    specialError.value = await handleActionError(err, '申請送出失敗，請再試一次')
+  } finally {
+    specialSubmitting.value = false
+  }
+}
+
+// 取消／退款／特殊申請結果（顯示後端保存的金額，不用會隨日期變動的即時 refundAmount）
+const formatAmount = (v) => (v === null || v === undefined ? '—' : `$${v}`)
+const getResultNotice = (b) => {
+  if (b.specialCancelStatus === 'PENDING') {
+    return { tone: 'amber', icon: 'mdi-timer-sand', title: '特殊取消審核中（預約仍有效）',
+      lines: [`申請原因：${b.specialCancelReason || '—'}`, '場館審核完成前時段不會釋出，請留意審核結果。'] }
+  }
+  if (b.specialCancelStatus === 'APPROVED') {
+    const amt = Number(b.approvedRefundAmount) || 0
+    return { tone: 'emerald', icon: 'mdi-check-decagram', title: '特殊取消已核准，預約已取消',
+      lines: [
+        amt > 0 ? `核定退款金額：${formatAmount(amt)}（待場館辦理退款）` : '核定退款金額：$0（不退款）',
+        b.reviewNote ? `審核說明：${b.reviewNote}` : '',
+      ].filter(Boolean) }
+  }
+  if (b.specialCancelStatus === 'REJECTED') {
+    return { tone: 'rose', icon: 'mdi-close-octagon', title: '特殊取消不核准，原預約仍有效',
+      lines: [`不核准原因：${b.reviewNote || '—'}`, `申請原因：${b.specialCancelReason || '—'}`] }
+  }
+  if (b.rawStatus !== 'CANCELLED' || !b.paid) return null
+  if (b.refundStatus === 'PENDING_REVIEW') {
+    return { tone: 'amber', icon: 'mdi-cash-clock', title: '退款待審核',
+      lines: [`依政策建議退款：${formatAmount(b.suggestedRefundAmount)}，實際金額以場館審核為準。`] }
+  }
+  if (b.refundStatus === 'APPROVED') {
+    return { tone: 'emerald', icon: 'mdi-cash-check', title: '退款已核准（待場館辦理）',
+      lines: [
+        `核定退款金額：${formatAmount(b.approvedRefundAmount)}`,
+        '線上刷卡將退回原信用卡（入帳時間依發卡銀行）；現場付款請至櫃台辦理。',
+        b.reviewNote ? `審核說明：${b.reviewNote}` : '',
+      ].filter(Boolean) }
+  }
+  if (b.refundStatus === 'REFUNDED') {
+    return { tone: 'emerald', icon: 'mdi-cash-check', title: '已完成退款',
+      lines: [`退款金額：${formatAmount(b.approvedRefundAmount)}`] }
+  }
+  if (b.refundStatus === 'REJECTED') {
+    return { tone: 'rose', icon: 'mdi-cash-remove', title: '退款不核准',
+      lines: [`原因：${b.reviewNote || '—'}`] }
+  }
+  return null
+}
+const NOTICE_CLASS = {
+  amber: 'bg-amber-50 border-amber-200 text-amber-800',
+  emerald: 'bg-emerald-50 border-emerald-200 text-emerald-800',
+  rose: 'bg-rose-50 border-rose-200 text-rose-800',
 }
 </script>
 
@@ -474,25 +605,37 @@ const confirmCancel = async () => {
                       variant="tonal" class="!px-1.5 font-medium">
                 <v-icon icon="mdi-check" size="11" class="mr-0.5"></v-icon>已報到
               </v-chip>
-              <v-chip v-if="booking.refundStatus === 'PENDING_REVIEW'" color="warning" size="x-small"
+              <v-chip v-if="booking.specialCancelStatus === 'PENDING'" color="warning" size="x-small"
+                      variant="tonal" class="!px-1.5 font-medium">
+                <v-icon icon="mdi-timer-sand" size="11" class="mr-0.5"></v-icon>特殊取消審核中
+              </v-chip>
+              <v-chip v-else-if="booking.refundStatus === 'PENDING_REVIEW'" color="warning" size="x-small"
                       variant="tonal" class="!px-1.5 font-medium">
                 <v-icon icon="mdi-cash-clock" size="11" class="mr-0.5"></v-icon>退款待審核
               </v-chip>
             </div>
 
-            <!-- 一般取消（預約日前 1 天以前，整筆取消） -->
-            <v-btn v-if="booking.policy.kind === 'GENERAL'"
+            <!-- 一般取消（預約日前 1 天以前，整筆取消；以後端 canCancel 為準） -->
+            <v-btn v-if="booking.policy.canCancel"
                    color="error" variant="outlined" size="small" rounded="lg"
                    prepend-icon="mdi-cancel" class="!px-3 font-semibold"
                    @click="openCancelDialog(booking)">
               取消整筆預約
             </v-btn>
 
-            <!-- 預約日當天：不可線上直接取消 -->
-            <span v-else-if="booking.policy.kind === 'SAME_DAY'"
+            <!-- 預約日當天：不可直接取消，改提出特殊申請（每筆限一次） -->
+            <v-btn v-else-if="booking.policy.canRequestSpecialCancellation"
+                   color="warning" variant="outlined" size="small" rounded="lg"
+                   prepend-icon="mdi-file-document-edit-outline" class="!px-3 font-semibold"
+                   @click="openSpecialDialog(booking)">
+              提出特殊申請
+            </v-btn>
+
+            <!-- 當天待付款：不可申請，放棄付款待保留到期自動釋出 -->
+            <span v-else-if="booking.policy.kind === 'SAME_DAY' && booking.rawStatus === 'PENDING_PAYMENT'"
                   class="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5 flex items-center gap-1">
               <v-icon icon="mdi-information-outline" size="14"></v-icon>
-              預約日當天不可線上取消，如有特殊情況請洽場館櫃台
+              預約日當天不可取消；未付款訂單逾時將自動釋出
             </span>
           </div>
 
@@ -500,14 +643,25 @@ const confirmCancel = async () => {
                class="px-5 pb-3 text-xs text-slate-400">
             取消原因：{{ booking.cancellationReason }}
           </div>
+
+          <!-- 特殊申請進度／退款審核結果 -->
+          <div v-if="getResultNotice(booking)" class="px-5 pb-4">
+            <div :class="['rounded-lg border px-3.5 py-2.5 text-xs space-y-1', NOTICE_CLASS[getResultNotice(booking).tone]]">
+              <p class="font-bold flex items-center gap-1.5">
+                <v-icon :icon="getResultNotice(booking).icon" size="14"></v-icon>
+                {{ getResultNotice(booking).title }}
+              </p>
+              <p v-for="(line, i) in getResultNotice(booking).lines" :key="i" class="leading-relaxed">{{ line }}</p>
+            </div>
+          </div>
         </div>
       </div>
     </template>
 
     <!-- 取消確認彈窗 -->
-    <v-dialog v-model="cancelDialog" max-width="440">
-      <v-card v-if="cancelTarget" rounded="xl" class="overflow-hidden">
-        <div class="bg-rose-600 text-white p-5 flex items-center justify-between">
+    <v-dialog v-model="cancelDialog" max-width="440" scrollable>
+      <v-card v-if="cancelTarget" rounded="xl" class="overflow-hidden flex flex-col max-h-[90vh]">
+        <div class="bg-rose-600 text-white p-5 flex items-center justify-between shrink-0">
           <h3 class="text-base font-bold flex items-center gap-2">
             <v-icon icon="mdi-alert-circle" size="20"></v-icon>
             確認取消預約
@@ -516,7 +670,7 @@ const confirmCancel = async () => {
                  @click="cancelDialog = false"></v-btn>
         </div>
 
-        <v-card-text class="p-6 space-y-4">
+        <v-card-text class="p-6 space-y-4 overflow-y-auto">
           <!-- 預約資訊摘要（整筆訂單） -->
           <div class="bg-slate-50 rounded-xl p-4 border border-slate-200 text-sm space-y-2">
             <div class="flex justify-between">
@@ -534,7 +688,7 @@ const confirmCancel = async () => {
           </div>
 
           <!-- 退款試算（依取消與退款政策） -->
-          <div v-if="cancelPolicy && cancelPolicy.kind === 'GENERAL'"
+          <div v-if="cancelPolicy && cancelPolicy.canCancel"
                :class="['rounded-xl p-4 border text-sm',
                         cancelPolicy.rate === 100 ? 'bg-emerald-50 border-emerald-200' : 'bg-amber-50 border-amber-200']">
             <p class="font-bold text-slate-700 mb-2 flex items-center gap-1.5">
@@ -574,23 +728,85 @@ const confirmCancel = async () => {
             <input v-model="cancelReason" type="text" maxlength="200" placeholder="例如：臨時有事無法出席"
                    class="w-full border border-slate-200 rounded-lg px-3.5 py-2.5 text-sm focus:outline-rose-500 bg-white" />
           </div>
+        </v-card-text>
 
+        <!-- 操作按鈕（固定在底部，小螢幕不需捲動即可看到） -->
+        <div class="px-6 py-4 border-t border-slate-100 bg-white shrink-0 space-y-2">
           <div v-if="cancelError" class="text-xs text-rose-600 font-medium">{{ cancelError }}</div>
-
-          <!-- 操作按鈕 -->
-          <div class="flex gap-2 pt-1">
+          <div class="flex gap-2">
             <v-btn variant="outlined" color="grey" rounded="lg" class="flex-1 font-medium"
                    @click="cancelDialog = false">
               保留預約
             </v-btn>
             <v-btn color="error" variant="flat" rounded="lg" class="flex-1 font-semibold"
                    prepend-icon="mdi-check" :loading="cancelling"
-                   :disabled="!cancelPolicy || cancelPolicy.kind !== 'GENERAL' || !cancelReason.trim()"
+                   :disabled="!cancelPolicy || !cancelPolicy.canCancel || !cancelReason.trim()"
                    @click="confirmCancel">
               確認整筆取消
             </v-btn>
           </div>
+        </div>
+      </v-card>
+    </v-dialog>
+
+    <!-- 當天特殊取消申請彈窗 -->
+    <v-dialog v-model="specialDialog" max-width="440" scrollable>
+      <v-card v-if="specialTarget" rounded="xl" class="overflow-hidden flex flex-col max-h-[90vh]">
+        <div class="bg-amber-500 text-white p-5 flex items-center justify-between shrink-0">
+          <h3 class="text-base font-bold flex items-center gap-2">
+            <v-icon icon="mdi-file-document-edit-outline" size="20"></v-icon>
+            當天特殊取消申請
+          </h3>
+          <v-btn icon="mdi-close" variant="text" size="small" color="white"
+                 @click="specialDialog = false"></v-btn>
+        </div>
+
+        <v-card-text class="p-6 space-y-4 overflow-y-auto">
+          <div class="bg-slate-50 rounded-xl p-4 border border-slate-200 text-sm space-y-2">
+            <div class="flex justify-between">
+              <span class="text-slate-500">訂單編號</span>
+              <span class="font-mono font-semibold text-slate-700">{{ specialTarget.id }}</span>
+            </div>
+            <div v-for="s in specialTarget.slots" :key="s.itemId" class="flex justify-between">
+              <span class="text-slate-500">{{ s.courtName }}</span>
+              <span class="font-medium text-slate-700">{{ s.date }} {{ s.slot }}~{{ s.endSlotStr }}</span>
+            </div>
+            <div class="flex justify-between pt-2 border-t border-slate-200">
+              <span class="text-slate-500">訂單總額</span>
+              <span class="font-bold text-emerald-600">${{ specialTarget.totalAmount }}</span>
+            </div>
+          </div>
+
+          <div class="rounded-xl p-4 border text-xs bg-amber-50 border-amber-200 text-amber-800 leading-relaxed space-y-1">
+            <p class="font-bold text-sm">預約日當天不提供直接取消</p>
+            <p>如有身體不適、天候等特殊情況，可提出申請並說明原因。審核完成前預約仍有效、時段不會釋出；</p>
+            <p>場館核准後才會取消並釋出時段，退款金額由場館依情況決定；不核准則原預約照常有效。每筆訂單僅能申請一次。</p>
+          </div>
+
+          <div>
+            <label class="text-xs font-semibold text-slate-600 block mb-1.5">申請原因（必填）</label>
+            <textarea v-model="specialReason" rows="3" maxlength="200" placeholder="例如：當天身體不適，無法到場"
+                      class="w-full border border-slate-200 rounded-lg px-3.5 py-2.5 text-sm focus:outline-amber-500 bg-white resize-none"></textarea>
+            <p class="text-2xs text-slate-400 text-right">{{ specialReason.length }}/200</p>
+          </div>
         </v-card-text>
+
+        <!-- 操作按鈕（固定在底部，小螢幕不需捲動即可看到） -->
+        <div class="px-6 py-4 border-t border-slate-100 bg-white shrink-0 space-y-2">
+          <div v-if="specialError" class="text-xs text-rose-600 font-medium">{{ specialError }}</div>
+          <div class="flex gap-2">
+            <v-btn variant="outlined" color="grey" rounded="lg" class="flex-1 font-medium"
+                   @click="specialDialog = false">
+              返回
+            </v-btn>
+            <v-btn color="warning" variant="flat" rounded="lg" class="flex-1 font-semibold"
+                   prepend-icon="mdi-send" :loading="specialSubmitting"
+                   :disabled="!specialReason.trim()"
+                   @click="submitSpecial">
+              送出申請
+            </v-btn>
+          </div>
+        </div>
       </v-card>
     </v-dialog>
 

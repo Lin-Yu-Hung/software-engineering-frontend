@@ -50,3 +50,11 @@ export function initiateEcpayPayment(orderId) {
 export function getOrder(orderId) {
   return apiRequest(`/orders/${orderId}`)
 }
+
+// 預約日當天特殊取消申請（V9）：送出後訂單維持 CONFIRMED，待管理員審核
+export function requestSpecialCancellation(orderId, reason) {
+  return apiRequest(`/orders/${orderId}/special-cancellation-requests`, {
+    method: 'POST',
+    body: { reason },
+  })
+}

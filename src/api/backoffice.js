@@ -44,6 +44,21 @@ export function cancelBackofficeOrder(orderId, reason) {
   })
 }
 
+// 取消與退款審核 (ADMIN, V9)：每次需帶最新 expectedVersion
+export function reviewRefund(orderId, payload) {
+  return apiRequest(`/backoffice/orders/${orderId}/refund-reviews`, {
+    method: 'POST',
+    body: payload,
+  })
+}
+
+export function reviewSpecialCancellation(orderId, payload) {
+  return apiRequest(`/backoffice/orders/${orderId}/special-cancellation-reviews`, {
+    method: 'POST',
+    body: payload,
+  })
+}
+
 export function checkInBackofficeOrder(orderId, expectedVersion) {
   return apiRequest(`/backoffice/orders/${orderId}/check-in`, {
     method: 'POST',

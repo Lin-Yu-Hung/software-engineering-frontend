@@ -5,6 +5,7 @@ import {
   ORDER_STATUS_META,
   PAYMENT_STATUS_META,
   REFUND_STATUS_META,
+  SPECIAL_CANCEL_STATUS_META,
   getPaymentMethodLabel,
   getSourceLabel,
 } from '../../../utils/backofficeLabels'
@@ -269,6 +270,16 @@ const formatItemSummary = (item) => {
                   class="!px-2 font-semibold"
                 >
                   {{ REFUND_STATUS_META.PENDING_REVIEW.label }}
+                </v-chip>
+
+                <v-chip
+                  v-if="order.specialCancelStatus === 'PENDING'"
+                  size="x-small"
+                  variant="flat"
+                  :color="SPECIAL_CANCEL_STATUS_META.PENDING.chipColor"
+                  class="!px-2 font-semibold"
+                >
+                  {{ SPECIAL_CANCEL_STATUS_META.PENDING.label }}
                 </v-chip>
               </div>
               <div
