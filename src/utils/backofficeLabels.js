@@ -26,7 +26,7 @@ export const REFUND_STATUS_META = {
   NOT_REQUIRED: { label: '無須退款', chipColor: 'grey' },
   PENDING_REVIEW: { label: '待人工審核退款', chipColor: 'error' },
   APPROVED: { label: '退款已核准（待辦理）', chipColor: 'success' },
-  // REFUNDED 為後端保留狀態，V9 尚無登記退款完成的 API
+  // REFUNDED：綠界刷退成功後由後端寫入
   REFUNDED: { label: '已退款', chipColor: 'success' },
   REJECTED: { label: '退款不核准', chipColor: 'grey' },
 }

@@ -1,6 +1,7 @@
 <script setup>
 import { computed, ref, watch } from 'vue'
 import {
+  executeEcpayRefund,
   getBackofficeOrder,
   reviewRefund,
   reviewSpecialCancellation,
@@ -99,6 +100,9 @@ const ERROR_TEXT = {
   SPECIAL_CANCELLATION_NOT_PENDING: '此特殊申請已處理，已重新載入。',
   ORDER_CHECKED_IN: '訂單已完成報到，無法核准取消。',
   BOOKING_ALREADY_STARTED: '預約時段已開始，無法核准取消。',
+  NOT_ECPAY_PAYMENT: '此訂單不是經綠界付款，請人工退款。',
+  REFUND_IN_PROGRESS: '此訂單有結果未確認的刷退，請到綠界廠商後台查證後再結案。',
+  REFUND_NOT_EXECUTABLE: '此訂單目前不能刷退，已重新載入。',
   INVALID_REFUND_AMOUNT: '核定退款金額不符規則（一般退款僅可為政策建議金額或全額；特殊申請為 0 至已付總額）。',
   REVIEW_NOTE_REQUIRED: '不核准時必須填寫原因。',
 }
@@ -125,6 +129,62 @@ const fetchLatestVersion = async (stillReviewable) => {
   return fresh.version
 }
 
+// ---------- 綠界刷退 ----------
+// 只有線上信用卡（綠界）要打刷退；現場刷卡與現金由櫃台人工退款
+const needsEcpayRefund = (o) =>
+  o.paymentMethod === 'CREDIT_CARD' &&
+  o.paymentStatus === 'PAID' &&
+  o.refundStatus === 'APPROVED' &&
+  Number(o.approvedRefundAmount) > 0
+
+// 刷退確認視窗：開啟後等管理員按下確定或取消
+const refundPrompt = ref(null) // { amount, resolve }
+const askRefund = (amount) =>
+  new Promise((resolve) => {
+    refundPrompt.value = { amount, resolve }
+  })
+const answerRefund = (ok) => {
+  refundPrompt.value?.resolve(ok)
+  refundPrompt.value = null
+}
+watch(() => props.order.id, () => answerRefund(false))
+
+// 核准前先確認：線上刷卡核准後會立刻退款
+const confirmEcpayRefund = async (amount) =>
+  props.order.paymentMethod !== 'CREDIT_CARD' || !isPaid.value || amount <= 0 || askRefund(amount)
+
+const runEcpayRefund = async (order) => {
+  let message
+  try {
+    const result = await executeEcpayRefund(order.id)
+    if (result.status === 'SUCCESS') {
+      emit('reviewed', result.order)
+      emit('toast', { text: `已退款 $${order.approvedRefundAmount} 至顧客信用卡`, color: 'success' })
+      return
+    }
+    message =
+      result.status === 'UNKNOWN'
+        ? '刷退結果不明，請到綠界廠商後台查證，勿重複退款。'
+        : `刷退失敗：${result.message}（可稍後再試）`
+  } catch (err) {
+    message = ERROR_TEXT[err?.code] || err?.message || '刷退失敗，請稍後再試'
+    if (err?.code === 'REFUND_NOT_EXECUTABLE') emit('reload')
+  }
+  if (props.order.id === order.id) formError.value = message
+  emit('toast', { text: message, color: 'error' })
+}
+
+const retryEcpayRefund = async () => {
+  if (!(await askRefund(props.order.approvedRefundAmount))) return
+  formError.value = ''
+  submitting.value = true
+  try {
+    await runEcpayRefund(props.order)
+  } finally {
+    submitting.value = false
+  }
+}
+
 const submitRefundReview = async () => {
   formError.value = ''
   const note = reviewNote.value.trim()
@@ -133,6 +193,7 @@ const submitRefundReview = async () => {
     formError.value = '不核准時請填寫原因（將顯示給會員）'
     return
   }
+  if (!reject && !(await confirmEcpayRefund(refundChoice.value === 'FULL' ? total.value : suggested.value))) return
   submitting.value = true
   try {
     const expectedVersion = await fetchLatestVersion(
@@ -148,10 +209,12 @@ const submitRefundReview = async () => {
         }
     const updated = await reviewRefund(props.order.id, payload)
     emit('reviewed', updated)
-    emit('toast', {
-      text: reject ? '已記錄退款不核准' : `已核准退款 $${payload.approvedRefundAmount}，待人工辦理`,
-      color: reject ? 'info' : 'success',
-    })
+    if (needsEcpayRefund(updated)) await runEcpayRefund(updated)
+    else
+      emit('toast', {
+        text: reject ? '已記錄退款不核准' : `已核准退款 $${payload.approvedRefundAmount}，待人工辦理`,
+        color: reject ? 'info' : 'success',
+      })
   } catch (err) {
     handleError(err)
   } finally {
@@ -171,6 +234,7 @@ const submitSpecialReview = async () => {
     formError.value = parsedSpecialAmount.value.msg
     return
   }
+  if (!reject && !(await confirmEcpayRefund(parsedSpecialAmount.value.value))) return
   submitting.value = true
   try {
     const expectedVersion = await fetchLatestVersion(
@@ -192,6 +256,7 @@ const submitSpecialReview = async () => {
         : `已核准特殊取消並釋出時段（核定退款 $${payload.approvedRefundAmount}）`,
       color: reject ? 'info' : 'warning',
     })
+    if (needsEcpayRefund(updated)) await runEcpayRefund(updated)
   } catch (err) {
     handleError(err)
   } finally {
@@ -247,7 +312,7 @@ const submitSpecialReview = async () => {
         class="w-full border border-amber-200 rounded-lg px-3 py-2 text-sm bg-white focus:outline-amber-500"
       />
       <p class="text-2xs text-amber-800">
-        系統僅記錄審核結果與核定金額，不會自動呼叫綠界退款；線上刷卡請人工退回原卡，現場付款請顧客至櫃台辦理。
+        線上刷卡（綠界）核准後會立即退回原信用卡；現場刷卡與現金僅記錄核定金額，請顧客至櫃台辦理。
       </p>
       <div v-if="formError" class="text-xs text-rose-600 font-medium">{{ formError }}</div>
       <div class="flex justify-end">
@@ -371,5 +436,46 @@ const submitSpecialReview = async () => {
     </p>
     <p v-if="reviewResult.approved">核定退款金額：${{ order.approvedRefundAmount ?? 0 }}</p>
     <p v-if="order.reviewNote">審核備註：{{ order.reviewNote }}</p>
+    <!-- 已核准但尚未刷退（刷退失敗或先前只核准） -->
+    <div v-if="canReview && needsEcpayRefund(order)" class="space-y-2 pt-1">
+      <div v-if="formError" class="text-rose-600 font-medium">{{ formError }}</div>
+      <div class="flex justify-end">
+        <v-btn
+          size="small"
+          color="success"
+          variant="flat"
+          :loading="submitting"
+          prepend-icon="mdi-credit-card-refund-outline"
+          @click="retryEcpayRefund"
+        >
+          執行刷退 ${{ order.approvedRefundAmount }}
+        </v-btn>
+      </div>
+    </div>
   </div>
+
+  <!-- 刷退確認視窗 -->
+  <v-dialog :model-value="!!refundPrompt" max-width="420" @update:model-value="answerRefund(false)">
+    <v-card v-if="refundPrompt" rounded="xl" class="overflow-hidden">
+      <div class="bg-emerald-700 text-white p-5 flex items-center justify-between">
+        <h3 class="text-base font-bold flex items-center gap-2">
+          <v-icon icon="mdi-credit-card-refund-outline" size="20" />
+          確認信用卡退款
+        </h3>
+        <v-btn icon="mdi-close" variant="text" size="small" color="white" @click="answerRefund(false)" />
+      </div>
+      <div class="p-5 space-y-3 text-sm text-slate-700">
+        <div class="rounded-xl bg-emerald-50 border border-emerald-200 p-4 text-center">
+          <div class="text-xs text-slate-500">退款金額</div>
+          <div class="text-2xl font-bold text-emerald-600">${{ refundPrompt.amount }}</div>
+        </div>
+        <p>款項將立即經由綠界退回顧客原刷卡的信用卡。</p>
+        <p class="text-xs text-rose-600 font-medium">此操作無法復原。</p>
+        <div class="flex justify-end gap-2 pt-1">
+          <v-btn variant="text" color="grey-darken-1" @click="answerRefund(false)">取消</v-btn>
+          <v-btn variant="flat" color="success" prepend-icon="mdi-check" @click="answerRefund(true)">確認退款</v-btn>
+        </div>
+      </div>
+    </v-card>
+  </v-dialog>
 </template>

@@ -52,6 +52,11 @@ export function reviewRefund(orderId, payload) {
   })
 }
 
+// 綠界刷退 (ADMIN)：回應的 status 為 SUCCESS／FAILED／UNKNOWN，HTTP 200 不代表退款成功
+export function executeEcpayRefund(orderId) {
+  return apiRequest(`/backoffice/orders/${orderId}/refunds/ecpay`, { method: 'POST' })
+}
+
 export function reviewSpecialCancellation(orderId, payload) {
   return apiRequest(`/backoffice/orders/${orderId}/special-cancellation-reviews`, {
     method: 'POST',

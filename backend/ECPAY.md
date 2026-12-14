@@ -16,7 +16,9 @@
 | 付款完成後導回前端 | ✅ 後端完成（前端頁面尚未串接） |
 | 異常處理（過期才付款、金額不符、重複付款） | ✅ 標記為 `NEEDS_REFUND` |
 | 前端結帳頁、我的訂單頁串接 | ❌ 尚未完成（`BookingCheckout.vue`、`MyBookings.vue` 仍是假資料） |
-| 後台顯示待退款、呼叫綠界退款 API | ❌ 尚未完成 |
+| 後端呼叫綠界刷退（見第 13 節） | ✅ 完成；已在測試環境驗證部分退款成功 |
+| 後台核准刷卡退款後自動刷退、失敗可重試 | ✅ 完成 |
+| 後台顯示待退款（`NEEDS_REFUND`） | ❌ 尚未完成 |
 | 部署到 Azure | ❌ 尚未部署 |
 
 ---
@@ -328,3 +330,29 @@ FROM booking_orders ORDER BY created_at DESC LIMIT 10;
 cd backend
 docker compose --profile test run --rm tests
 ```
+
+---
+
+## 13. 信用卡刷退
+
+管理員核准退款（`refundStatus = APPROVED` 且金額大於 0）後執行，僅限 `ADMIN`。金額一律取後端核定值。
+
+| 方法 | 路徑 | 說明 |
+| --- | --- | --- |
+| POST | `/api/v1/backoffice/orders/{orderId}/refunds/ecpay` | 呼叫綠界 `CreditDetail/DoAction` |
+| POST | `/api/v1/backoffice/orders/{orderId}/refunds/ecpay/resolve` | 人工查證後結案，body：`{ "refunded": true }` |
+
+回應 `{ status, rtnCode, message, order }`，**HTTP 200 不代表退款成功**，要看 `status`：
+
+| status | 意義 | 下一步 |
+| --- | --- | --- |
+| `SUCCESS` | 綠界受理，訂單改為 `REFUNDED` | 無 |
+| `FAILED` | 綠界拒絕，沒有任何變動 | 可再執行（部分退款常見原因是尚未關帳，隔天再試） |
+| `UNKNOWN` | 逾時或回應異常，不知道有沒有退 | 到廠商後台確認後呼叫 `resolve`；在此之前不能重複執行 |
+
+- 先送退刷 `R`；全額退款被拒時再依序送取消關帳 `E`、放棄授權 `N`。
+- 紀錄存在 `refund_records`（`V10`）。
+- 測試環境實測：刷卡後的交易停在「已授權」，部分退款會回 `error_amount_R`；先送關帳（`Action=C`）後退刷成功。全額退款可直接放棄授權（`N`）。
+- 綠界說明：開啟每日自動關帳時，勿在每天 20:15～20:30 呼叫。
+- 網址預設為測試環境，正式上線需設定 `ECPAY_DO_ACTION_URL=https://payment.ecpay.com.tw/CreditDetail/DoAction`（Docker Compose 需另外把變數傳入容器）。
+- `NEEDS_REFUND` 的異常款項不在此功能內，仍需到廠商後台人工處理。
