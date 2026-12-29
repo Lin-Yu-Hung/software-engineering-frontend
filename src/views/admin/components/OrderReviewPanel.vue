@@ -165,7 +165,9 @@ const runEcpayRefund = async (order) => {
     message =
       result.status === 'UNKNOWN'
         ? '刷退結果不明，請到綠界廠商後台查證，勿重複退款。'
-        : '刷退失敗，款項尚未退回，請稍後再試'
+        : /error_amount_R/.test(result.message)
+          ? '綠界測試環境限制：此筆交易目前只能全額退款，無法部分退款。款項尚未退回。'
+          : '綠界金流回應刷退失敗，款項尚未退回，請稍後再試'
   } catch (err) {
     message = ERROR_TEXT[err?.code] || err?.message || '刷退失敗，請稍後再試'
     if (err?.code === 'REFUND_NOT_EXECUTABLE') emit('reload')
