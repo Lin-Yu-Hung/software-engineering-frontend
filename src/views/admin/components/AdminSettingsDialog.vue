@@ -498,7 +498,7 @@ const activeCourtOptions = computed(() =>
           <div>
             <h3 class="text-base font-bold">場館營運設定</h3>
             <p class="text-xs text-slate-400 mt-0.5">
-              場館管理員專屬 (ADMIN) — 即時同步後端資料庫
+              場館管理員專屬，儲存後立即生效
             </p>
           </div>
         </div>
@@ -651,7 +651,6 @@ const activeCourtOptions = computed(() =>
                     {{ COURT_STATUS_META[court.status]?.label || court.status }}
                   </v-chip>
                   <span class="text-2xs text-slate-400">
-                    v{{ court.version }}
                   </span>
                 </div>
 
@@ -714,10 +713,10 @@ const activeCourtOptions = computed(() =>
                     :disabled="court.status === 'RETIRED'"
                     class="w-full border border-slate-200 rounded-md px-2 py-1.5 bg-white disabled:bg-slate-100"
                   >
-                    <option value="ACTIVE">開放預約 (ACTIVE)</option>
-                    <option value="DISABLED">暫停開放 (DISABLED)</option>
+                    <option value="ACTIVE">開放預約</option>
+                    <option value="DISABLED">暫停開放</option>
                     <option v-if="court.status === 'RETIRED'" value="RETIRED">
-                      已退役 (RETIRED)
+                      已退役
                     </option>
                   </select>
                 </div>
@@ -744,7 +743,7 @@ const activeCourtOptions = computed(() =>
             class="p-3.5 bg-emerald-50 border border-emerald-200 rounded-xl text-xs text-emerald-800 space-y-1"
           >
             <p class="font-bold">
-              費率引擎規則說明（目前版本：v{{ pricingVersion }}）
+              費率引擎規則說明
             </p>
             <p class="text-emerald-700">
               「平日 / 週末 / 國定假日」皆須有涵蓋 00:00–24:00
@@ -892,7 +891,7 @@ const activeCourtOptions = computed(() =>
               class="font-bold"
               @click="handleSavePricing"
             >
-              儲存費率規則 (PUT)
+              儲存費率規則
             </v-btn>
           </div>
         </div>
@@ -914,10 +913,10 @@ const activeCourtOptions = computed(() =>
             >
               <div>
                 <div class="font-bold text-slate-800">
-                  可提前預約天數 (advanceBookingDays)
+                  可提前預約天數
                 </div>
                 <div class="text-slate-400">
-                  目前設定版本：v{{ hoursVersion }}（縮減營業時間不可排除既有未來預約）
+                  縮減營業時間不可排除既有未來預約
                 </div>
               </div>
               <div class="flex items-center gap-2">
@@ -947,7 +946,7 @@ const activeCourtOptions = computed(() =>
                     v-if="day.periods.length === 0"
                     class="text-rose-500 font-semibold"
                   >
-                    本日休館 (periods = [])
+                    本日休館
                   </span>
                   <div
                     v-for="(period, pIdx) in day.periods"
@@ -1003,7 +1002,7 @@ const activeCourtOptions = computed(() =>
                 class="font-bold"
                 @click="handleSaveHours"
               >
-                儲存每週營業時間 (PUT)
+                儲存每週營業時間
               </v-btn>
             </div>
           </template>
@@ -1056,9 +1055,9 @@ const activeCourtOptions = computed(() =>
                   v-model="exceptionForm.dayType"
                   class="w-full border border-slate-200 rounded-lg px-2.5 py-1.5 bg-white"
                 >
-                  <option value="HOLIDAY">國定假日 (HOLIDAY)</option>
-                  <option value="WEEKEND">週末 (WEEKEND)</option>
-                  <option value="WEEKDAY">平日 (WEEKDAY)</option>
+                  <option value="HOLIDAY">國定假日</option>
+                  <option value="WEEKEND">週末</option>
+                  <option value="WEEKDAY">平日</option>
                 </select>
               </div>
             </div>

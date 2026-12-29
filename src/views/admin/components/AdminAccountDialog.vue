@@ -62,7 +62,7 @@ const submit = async () => {
                @click="dialogOpen = false"></v-btn>
       </div>
       <v-card-text class="p-6 space-y-3">
-        <p class="text-xs text-slate-500">新帳號將具有場館管理員（ADMIN）權限；建立後不會切換目前登入者。</p>
+        <p class="text-xs text-slate-500">新帳號將具有場館管理員權限；建立後不會切換目前登入者。</p>
         <div>
           <label class="text-xs font-semibold text-slate-600 block mb-1.5">電子郵件</label>
           <input v-model="form.email" type="email" maxlength="254" placeholder="staff@example.com"

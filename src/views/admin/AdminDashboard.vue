@@ -299,6 +299,7 @@ const formatCourtName = (courtId) => {
 // ==============================
 // 5. 彈窗 A：訂單詳情、編輯、報到、取消、示範付款
 // ==============================
+const isDev = import.meta.env.DEV
 const orderDialogOpen = ref(false)
 const activeOrder = ref(null)
 const orderActionLoading = ref(false)
@@ -402,7 +403,7 @@ const handleToggleCheckIn = async () => {
 const handleConfirmCancelOrder = async () => {
   if (!activeOrder.value) return
   if (!cancelReason.value.trim()) {
-    showToast('請輸入取消原因（後端必填）', 'warning')
+    showToast('請輸入取消原因', 'warning')
     return
   }
   orderActionLoading.value = true
@@ -634,7 +635,7 @@ const onCellClick = (court, hour) => {
     return
   }
   if (slot.status === 'HOLDING') {
-    showToast('會員正在線上結帳鎖定中 (TTL)，暫時無法代訂或封場', 'info')
+    showToast('會員正在線上結帳中，暫時無法代訂或封場', 'info')
   }
 }
 
@@ -798,7 +799,7 @@ const handleSettingsUpdated = async () => {
             <span
               class="text-xs font-semibold text-slate-400 uppercase tracking-wider block mb-1 whitespace-nowrap"
             >
-              目前登入帳號 (RBAC)
+              目前登入帳號
             </span>
             <div class="flex items-center gap-2">
               <v-chip
@@ -1135,7 +1136,7 @@ const handleSettingsUpdated = async () => {
               class="!px-2.5 text-amber-700 font-medium border border-amber-200"
             >
               <span class="w-2 h-2 rounded-full bg-amber-500 mr-1.5"></span>
-              鎖定中 (TTL)
+              結帳中
             </v-chip>
             <v-chip
               size="x-small"
@@ -1500,7 +1501,7 @@ const handleSettingsUpdated = async () => {
             >
               <div class="flex items-center justify-between">
                 <span class="text-xs font-bold text-slate-500 uppercase">
-                  顧客資料與備註 (v{{ activeOrder.version }})
+                  顧客資料與備註
                 </span>
                 <v-btn
                   v-if="
@@ -1709,12 +1710,12 @@ const handleSettingsUpdated = async () => {
                 {{
                   activeOrder.checkedInAt
                     ? '撤銷整張訂單報到'
-                    : '確認整張訂單報到 (Check-in)'
+                    : '確認整張訂單報到'
                 }}
               </v-btn>
 
               <v-btn
-                v-if="isAdmin && activeOrder.status === 'PENDING_PAYMENT'"
+                v-if="isDev && isAdmin && activeOrder.status === 'PENDING_PAYMENT'"
                 color="secondary"
                 variant="tonal"
                 rounded="lg"
@@ -1809,7 +1810,7 @@ const handleSettingsUpdated = async () => {
               ]"
               @click="emptySlotActionTab = 'block'"
             >
-              設定維修封場 (ADMIN)
+              設定維修封場
             </button>
           </div>
 
@@ -1825,8 +1826,8 @@ const handleSettingsUpdated = async () => {
                     v-model="slotBookingForm.source"
                     class="w-full border border-slate-200 rounded-lg px-3 py-2 text-sm bg-white"
                   >
-                    <option value="WALK_IN">現場臨櫃 (WALK_IN)</option>
-                    <option value="PHONE">電話代訂 (PHONE)</option>
+                    <option value="WALK_IN">現場臨櫃</option>
+                    <option value="PHONE">電話代訂</option>
                   </select>
                 </div>
                 <div>
@@ -1837,8 +1838,8 @@ const handleSettingsUpdated = async () => {
                     v-model="slotBookingForm.paymentMethod"
                     class="w-full border border-slate-200 rounded-lg px-3 py-2 text-sm bg-white"
                   >
-                    <option value="CASH">現場現金 (CASH)</option>
-                    <option value="ONSITE_CARD">現場刷卡 (ONSITE_CARD)</option>
+                    <option value="CASH">現場現金</option>
+                    <option value="ONSITE_CARD">現場刷卡</option>
                   </select>
                 </div>
               </div>
@@ -1880,7 +1881,7 @@ const handleSettingsUpdated = async () => {
               </div>
 
               <p class="text-2xs text-slate-400">
-                代訂建立後狀態為「已確認 / 未收款 (CONFIRMED / UNPAID)」。
+                代訂建立後狀態為「已確認 / 未收款」。
               </p>
 
               <v-btn
@@ -2002,7 +2003,7 @@ const handleSettingsUpdated = async () => {
               解除整筆維修封場
             </v-btn>
             <p v-else class="text-xs text-slate-400 text-center">
-              僅場館管理員 (ADMIN) 可解除維修封場。
+              僅場館管理員可解除維修封場。
             </p>
           </v-card-text>
         </v-card>
@@ -2114,8 +2115,8 @@ const handleSettingsUpdated = async () => {
                   v-model="quickForm.source"
                   class="w-full border border-slate-200 rounded-lg px-3 py-2 text-sm bg-white"
                 >
-                  <option value="WALK_IN">現場臨櫃 (WALK_IN)</option>
-                  <option value="PHONE">電話代訂 (PHONE)</option>
+                  <option value="WALK_IN">現場臨櫃</option>
+                  <option value="PHONE">電話代訂</option>
                 </select>
               </div>
               <div>
@@ -2126,8 +2127,8 @@ const handleSettingsUpdated = async () => {
                   v-model="quickForm.paymentMethod"
                   class="w-full border border-slate-200 rounded-lg px-3 py-2 text-sm bg-white"
                 >
-                  <option value="CASH">現場現金 (CASH)</option>
-                  <option value="ONSITE_CARD">現場刷卡 (ONSITE_CARD)</option>
+                  <option value="CASH">現場現金</option>
+                  <option value="ONSITE_CARD">現場刷卡</option>
                 </select>
               </div>
             </div>

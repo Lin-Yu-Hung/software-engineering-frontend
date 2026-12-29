@@ -35,7 +35,7 @@ const handleSubmit = async () => {
       emit('logged-in')
     }
   } catch (err) {
-    errorMessage.value = err?.message || '登入失敗，請確認帳號密碼或後端連線'
+    errorMessage.value = err?.message || '登入失敗，請確認帳號密碼或網路連線'
   }
 }
 
@@ -60,7 +60,7 @@ const handleSwitchAccount = async () => {
           <div>
             <h2 class="text-lg font-bold tracking-tight">場館後台管理登入</h2>
             <p class="text-xs text-slate-400 mt-0.5">
-              僅限櫃台人員 (FRONT_DESK) 與管理員 (ADMIN) 存取
+              僅限櫃台人員與管理員登入
             </p>
           </div>
         </div>
@@ -120,7 +120,7 @@ const handleSwitchAccount = async () => {
             v-model="email"
             type="email"
             autocomplete="username"
-            placeholder="admin@booking.local"
+            placeholder="請輸入 Email"
             class="w-full border border-slate-200 rounded-lg px-3.5 py-2.5 text-sm focus:outline-emerald-500"
           />
         </div>

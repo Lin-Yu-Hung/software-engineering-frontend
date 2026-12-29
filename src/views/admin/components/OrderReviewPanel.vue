@@ -165,7 +165,7 @@ const runEcpayRefund = async (order) => {
     message =
       result.status === 'UNKNOWN'
         ? '刷退結果不明，請到綠界廠商後台查證，勿重複退款。'
-        : `刷退失敗：${result.message}（可稍後再試）`
+        : '刷退失敗，款項尚未退回，請稍後再試'
   } catch (err) {
     message = ERROR_TEXT[err?.code] || err?.message || '刷退失敗，請稍後再試'
     if (err?.code === 'REFUND_NOT_EXECUTABLE') emit('reload')
@@ -328,7 +328,7 @@ const submitSpecialReview = async () => {
         </v-btn>
       </div>
     </template>
-    <p v-else class="text-xs text-amber-800">待場館管理員 (ADMIN) 審核退款。</p>
+    <p v-else class="text-xs text-amber-800">待場館管理員審核退款。</p>
   </div>
 
   <!-- 當天特殊取消審核 -->
@@ -413,7 +413,7 @@ const submitSpecialReview = async () => {
         </v-btn>
       </div>
     </template>
-    <p v-else class="text-xs text-orange-800">待場館管理員 (ADMIN) 審核；審核前預約維持有效。</p>
+    <p v-else class="text-xs text-orange-800">待場館管理員審核；審核前預約維持有效。</p>
   </div>
 
   <!-- 已審核結果（唯讀） -->

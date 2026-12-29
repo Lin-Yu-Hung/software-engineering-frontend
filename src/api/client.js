@@ -59,15 +59,15 @@ async function parseErrorResponse(response) {
     401: '登入憑證已過期或尚未登入，請重新登入',
     403: '您沒有執行此操作的權限',
     404: '找不到指定的資源或紀錄',
-    409: '資料狀態或版本衝突，請重新整理後再試',
-    502: '無法連上後端伺服器 (502)，請確認後端已啟動或檢查 Vite Proxy 目標設定',
-    503: '後端服務或資料庫暫時無法使用，請稍後再試',
+    409: '資料已被更新，請重新整理後再試',
+    502: '系統暫時無法連線，請稍後再試',
+    503: '系統暫時無法使用，請稍後再試',
   }
 
   const message =
     payload?.message ||
     fallbackByStatus[response.status] ||
-    `請求失敗 (HTTP ${response.status})`
+    '操作失敗，請稍後再試'
 
   return new ApiRequestError(message, {
     status: response.status,
@@ -131,7 +131,7 @@ export async function apiRequest(
         body: body !== undefined ? JSON.stringify(body) : undefined,
       })
     } catch {
-      throw new ApiRequestError('無法連線至後端 API，請確認後端服務已啟動或檢查代理設定', {
+      throw new ApiRequestError('無法連線，請檢查網路後再試', {
         status: 0,
         code: 'NETWORK_ERROR',
       })
