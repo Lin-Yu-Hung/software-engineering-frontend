@@ -23,7 +23,8 @@ const props = defineProps({
 
 const emit = defineEmits(['select-order', 'toast'])
 
-const filterByDate = ref(true)
+// 篩選模式：'date' 僅看所選日期、'all' 全部日期、'review' 待審核（不限日期）
+const filterMode = ref('date')
 const page = ref(0)
 const size = ref(20)
 const loading = ref(false)
@@ -37,27 +38,63 @@ const orderPage = ref({
 
 const orders = computed(() => orderPage.value.content || [])
 
+// 待審核：一般取消待人工審核退款，或當天特殊申請待審
+const isPendingReview = (order) =>
+  order.refundStatus === 'PENDING_REVIEW' ||
+  order.specialCancelStatus === 'PENDING'
+
+// 列表 API 不支援狀態篩選，因此逐頁取回所有訂單後在前端過濾
+const fetchPendingReviewOrders = async () => {
+  const found = new Map()
+  let nextPage = 0
+  let totalPages = 1
+  while (nextPage < totalPages) {
+    const res = await listBackofficeOrders({ page: nextPage, size: 100 })
+    for (const order of res.content || []) {
+      if (isPendingReview(order)) found.set(order.id, order)
+    }
+    totalPages = res.totalPages || 0
+    nextPage += 1
+  }
+  const content = [...found.values()]
+  return {
+    content,
+    page: 0,
+    size: content.length,
+    totalElements: content.length,
+    totalPages: 1,
+  }
+}
+
+let latestRequest = 0
+
 const fetchOrders = async () => {
+  const request = ++latestRequest
   loading.value = true
   try {
-    const res = await listBackofficeOrders({
-      date: filterByDate.value ? props.selectedDate : undefined,
-      page: page.value,
-      size: size.value,
-    })
-    orderPage.value = res
+    const res =
+      filterMode.value === 'review'
+        ? await fetchPendingReviewOrders()
+        : await listBackofficeOrders({
+            date: filterMode.value === 'date' ? props.selectedDate : undefined,
+            page: page.value,
+            size: size.value,
+          })
+    // 快速切換篩選時，忽略較早送出的回應
+    if (request === latestRequest) orderPage.value = res
   } catch (err) {
+    if (request !== latestRequest) return
     emit('toast', {
       text: err?.message || '載入訂單列表失敗',
       color: 'error',
     })
   } finally {
-    loading.value = false
+    if (request === latestRequest) loading.value = false
   }
 }
 
 watch(
-  () => [props.selectedDate, filterByDate.value, props.refreshKey],
+  () => [props.selectedDate, filterMode.value, props.refreshKey],
   () => {
     page.value = 0
     fetchOrders()
@@ -112,11 +149,11 @@ const formatItemSummary = (item) => {
             type="button"
             :class="[
               'px-3 py-1 rounded-md text-xs font-semibold transition-colors',
-              filterByDate
+              filterMode === 'date'
                 ? 'bg-emerald-600 text-white'
                 : 'text-slate-600 hover:text-slate-900',
             ]"
-            @click="filterByDate = true"
+            @click="filterMode = 'date'"
           >
             僅看 {{ selectedDate }}
           </button>
@@ -124,13 +161,26 @@ const formatItemSummary = (item) => {
             type="button"
             :class="[
               'px-3 py-1 rounded-md text-xs font-semibold transition-colors',
-              !filterByDate
+              filterMode === 'all'
                 ? 'bg-emerald-600 text-white'
                 : 'text-slate-600 hover:text-slate-900',
             ]"
-            @click="filterByDate = false"
+            @click="filterMode = 'all'"
           >
             全部日期
+          </button>
+          <button
+            type="button"
+            title="只顯示待人工審核退款與當天特殊申請（不限日期）"
+            :class="[
+              'px-3 py-1 rounded-md text-xs font-semibold transition-colors',
+              filterMode === 'review'
+                ? 'bg-emerald-600 text-white'
+                : 'text-slate-600 hover:text-slate-900',
+            ]"
+            @click="filterMode = 'review'"
+          >
+            待審核
           </button>
         </div>
 
@@ -175,7 +225,11 @@ const formatItemSummary = (item) => {
         <tbody v-else-if="orders.length === 0">
           <tr>
             <td colspan="6" class="p-10 text-center text-slate-400">
-              目前篩選條件下沒有訂單紀錄
+              {{
+                filterMode === 'review'
+                  ? '目前沒有待審核的訂單'
+                  : '目前篩選條件下沒有訂單紀錄'
+              }}
             </td>
           </tr>
         </tbody>
